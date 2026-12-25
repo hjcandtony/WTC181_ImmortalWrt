@@ -1,0 +1,7 @@
+#!/bin/sh
+# The correct DBDC EEPROM is shipped in the image at
+# /lib/firmware/mediatek/mt7915_eeprom_dbdc.bin.
+# Do NOT copy from /dev/mtd2: on this unit the art partition does not
+# contain a valid mt7915 EEPROM, and doing so only replaces the good
+# file with garbage.
+exit 0

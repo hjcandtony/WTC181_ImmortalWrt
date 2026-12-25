@@ -1,0 +1,16 @@
+#!/bin/sh /etc/rc.common
+# WTC181 power LED WAN state daemon.
+# START after network/wifi so ifstatus wan is already meaningful.
+
+START=98
+STOP=10
+USE_PROCD=1
+
+PROG=/usr/bin/wtc181-netled
+
+start_service() {
+	procd_open_instance
+	procd_set_param command "$PROG"
+	procd_set_param respawn 3600 5 0
+	procd_close_instance
+}

@@ -1,0 +1,44 @@
+#!/bin/sh
+# China-localisation defaults (first boot only, then self-delete):
+#  1. /etc/TZ = CST-8  (POSIX UTC+8, no zoneinfo package required).
+#     Without this, busybox/glibc fall back to UTC and log/date are 8h off.
+#  2. ubihealthd stays DISABLED per earlier decision.
+#     With fix9 UBI/UBIFS it could do periodic health scans; to enable it,
+#     delete this file before building - the package itself is still present.
+
+# POSIX TZ works without /usr/share/zoneinfo/*, which this image lacks.
+printf 'CST-8\n' > /etc/TZ
+
+# FIX14: ensure root has an EMPTY password on first boot. ImmortalWrt ships
+# with no root password by default; this is an explicit safety net in case an
+# upstream snapshot ever bakes one in. Note dropbear rejects blank-password
+# login, so set a password via LuCI/serial before using SSH.
+passwd -d root >/dev/null 2>&1 || true
+
+# FIX18: keep the running system's compat_version at 1.1, matching the
+# sysupgrade metadata of every WTC181 image we build. wtc181-device.mk keeps
+# $(Device/nand), which inherits dsa-migration and stamps 1.1 into the image
+# metadata. fwtool compares the running UCI value against the new image
+# metadata; both are 1.1, so EVERY in-system "keep config" upgrade passes
+# WITHOUT --ignore-minor-compat-version. Pin it explicitly so a stray 1.0
+# from an older image gets corrected. This is the single source of truth;
+# the running unit, fresh installs and all later upgrades stay on 1.1.
+uci set system.@system[0].compat_version='1.1'
+uci commit system
+
+# FIX22/FIX26: enable the firmware-identification publisher service so the
+# system reports WTC181 ImmortalWrt <build date>. Enabling once here is enough: the
+# enabled state lives in the preserved /etc/rc.d and survives later upgrades.
+if [ -x /etc/init.d/wtc181-version ]; then
+	/etc/init.d/wtc181-version enable >/dev/null 2>&1 || true
+	/etc/init.d/wtc181-version boot >/dev/null 2>&1 || true
+fi
+
+for svc in ubihealthd; do
+	if [ -x "/etc/init.d/$svc" ]; then
+		"/etc/init.d/$svc" disable >/dev/null 2>&1
+		"/etc/init.d/$svc" stop >/dev/null 2>&1
+	fi
+done
+
+exit 0

@@ -1,0 +1,165 @@
+#!/bin/sh
+# WTC181 "prefer 5G" unified wifi controller.
+#   on              : merge 2.4G and 5G into one SSID + one password
+#   setuni SSID KEY : update the unified SSID and (optionally) unified password
+#   off             : restore the two original separate SSIDs and passwords
+# Only wireless SSID/key/encryption fields are touched; no system account
+# password or other system setting is ever read or modified.
+CFG=wtc181-smartwifi
+
+uci_get(){ uci -q get "$1" 2>/dev/null; }
+
+esc(){
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'
+}
+
+# Locate the AP wifi-iface whose device has the requested band.
+iface_for_band(){
+  local band="$1" sec dev b
+  for sec in $(uci show wireless 2>/dev/null | sed -n "s/^wireless\.\([^.]*\)\.mode='ap'$/\1/p"); do
+    dev=$(uci_get "wireless.$sec.device")
+    [ -n "$dev" ] || continue
+    b=$(uci_get "wireless.$dev.band")
+    [ "$b" = "$band" ] && { echo "$sec"; return 0; }
+  done
+  [ "$band" = "2g" ] && echo default_radio0 || echo default_radio1
+}
+
+apply_wifi(){
+  uci commit wireless
+  wifi reload >/dev/null 2>&1 || wifi up >/dev/null 2>&1
+}
+
+status(){
+  local en i2 i5 s2 s5 same
+  en=$(uci_get "$CFG.general.enabled"); [ -n "$en" ] || en=0
+  i2=$(iface_for_band 2g); i5=$(iface_for_band 5g)
+  s2=$(uci_get "wireless.$i2.ssid"); s5=$(uci_get "wireless.$i5.ssid")
+  if [ "$s2" = "$s5" ] && [ "$en" = "1" ]; then same=1; else same=0; fi
+  printf '{"enabled":%s,"synced":%s,"ssid2g":"%s","ssid5g":"%s"}' \
+    "$en" "$same" "$(esc "$s2")" "$(esc "$s5")"
+}
+
+on(){
+  local i2 i5 s2 s5 k2 k5 e2 e5 name
+  if [ "$(uci_get "$CFG.general.enabled")" = "1" ]; then
+    echo "already on"
+    return 0
+  fi
+  i2=$(iface_for_band 2g); i5=$(iface_for_band 5g)
+  s2=$(uci_get "wireless.$i2.ssid"); s5=$(uci_get "wireless.$i5.ssid")
+  k2=$(uci_get "wireless.$i2.key");  k5=$(uci_get "wireless.$i5.key")
+  e2=$(uci_get "wireless.$i2.encryption"); e5=$(uci_get "wireless.$i5.encryption")
+  if [ -z "$s2" ] || [ -z "$s5" ]; then
+    echo "cannot read wifi ssid"
+    return 1
+  fi
+  # Save everything needed for a lossless 'off'.
+  uci set "$CFG.general.ssid_2g_orig=$s2"
+  uci set "$CFG.general.ssid_5g_orig=$s5"
+  uci set "$CFG.general.key_2g_orig=$k2"
+  uci set "$CFG.general.key_5g_orig=$k5"
+  uci set "$CFG.general.enc_2g_orig=$e2"
+  uci set "$CFG.general.enc_5g_orig=$e5"
+  # Unified name = 2.4G name with a trailing band suffix removed.
+  name="$s2"
+  case "$name" in
+    *-2G)     name="${name%-2G}";;
+    *-2.4G)   name="${name%-2.4G}";;
+    *_2G)     name="${name%_2G}";;
+  esac
+  [ -n "$name" ] || name="$s2"
+  uci set "wireless.$i2.ssid=$name"
+  uci set "wireless.$i5.ssid=$name"
+  # Both bands must share the same password so clients can roam seamlessly.
+  if [ "$e2" = "none" ]; then
+    uci set "wireless.$i5.encryption=none"
+    uci -q delete "wireless.$i5.key"
+  else
+    [ -n "$e2" ] && uci set "wireless.$i5.encryption=$e2"
+    uci set "wireless.$i5.key=$k2"
+  fi
+  uci set "$CFG.general.unified_ssid=$name"
+  uci set "$CFG.general.enabled=1"
+  uci commit "$CFG"
+  apply_wifi
+  echo "on (unified ssid: $name)"
+}
+
+setuni(){
+  local ssid="$1" key="$2"
+  local i2 i5 e2
+  if [ "$(uci_get "$CFG.general.enabled")" != "1" ]; then
+    echo "enable unified wifi first"
+    return 1
+  fi
+  [ -n "$ssid" ] || { echo "ssid cannot be empty"; return 1; }
+  [ "${#ssid}" -le 32 ] || { echo "ssid too long (max 32 bytes)"; return 1; }
+  if printf '%s' "$ssid$key" | LC_ALL=C grep -q '[[:cntrl:]]'; then
+    echo "invalid control character"; return 1
+  fi
+  i2=$(iface_for_band 2g); i5=$(iface_for_band 5g)
+  e2=$(uci_get "wireless.$i2.encryption")
+  if [ -n "$key" ] && [ "$e2" != "none" ]; then
+    [ "${#key}" -ge 8 ] || { echo "password too short (min 8 characters)"; return 1; }
+    [ "${#key}" -le 63 ] || { echo "password too long (max 63 characters)"; return 1; }
+  fi
+  uci set "wireless.$i2.ssid=$ssid"
+  uci set "wireless.$i5.ssid=$ssid"
+  if [ -n "$key" ]; then
+    if [ "$e2" = "none" ]; then
+      uci -q delete "wireless.$i2.key"
+      uci -q delete "wireless.$i5.key"
+    else
+      uci set "wireless.$i2.key=$key"
+      uci set "wireless.$i5.key=$key"
+    fi
+  fi
+  uci set "$CFG.general.unified_ssid=$ssid"
+  uci commit "$CFG"
+  apply_wifi
+  echo "unified ssid updated"$( [ -n "$key" ] && echo " (password updated)" )
+}
+
+off(){
+  local i2 i5 s2 s5 k2 k5 e2 e5
+  if [ "$(uci_get "$CFG.general.enabled")" != "1" ]; then
+    echo "already off"
+    return 0
+  fi
+  i2=$(iface_for_band 2g); i5=$(iface_for_band 5g)
+  s2=$(uci_get "$CFG.general.ssid_2g_orig")
+  s5=$(uci_get "$CFG.general.ssid_5g_orig")
+  k2=$(uci_get "$CFG.general.key_2g_orig")
+  k5=$(uci_get "$CFG.general.key_5g_orig")
+  e2=$(uci_get "$CFG.general.enc_2g_orig")
+  e5=$(uci_get "$CFG.general.enc_5g_orig")
+  [ -n "$s2" ] || s2="WTC181-2G"
+  [ -n "$s5" ] || s5="WTC181-5G"
+  uci set "wireless.$i2.ssid=$s2"
+  uci set "wireless.$i5.ssid=$s5"
+  [ -n "$e2" ] && uci set "wireless.$i2.encryption=$e2"
+  [ -n "$e5" ] && uci set "wireless.$i5.encryption=$e5"
+  if [ "$e2" = "none" ]; then
+    uci -q delete "wireless.$i2.key"
+  elif [ -n "$k2" ]; then
+    uci set "wireless.$i2.key=$k2"
+  fi
+  if [ "$e5" = "none" ]; then
+    uci -q delete "wireless.$i5.key"
+  elif [ -n "$k5" ]; then
+    uci set "wireless.$i5.key=$k5"
+  fi
+  uci set "$CFG.general.enabled=0"
+  uci commit "$CFG"
+  apply_wifi
+  echo "off (restored separate ssids and passwords)"
+}
+
+case "${1:-status}" in
+  status) status;;
+  on)     on;;
+  off)    off;;
+  setuni) setuni "${2:-}" "${3:-}";;
+  *)      echo "usage: $0 {status|on|off|setuni SSID [KEY]}"; exit 1;;
+esac

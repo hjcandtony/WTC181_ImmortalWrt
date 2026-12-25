@@ -1,0 +1,92 @@
+#!/bin/sh
+# WTC181 snapshot web backend - local validation build only
+# Wraps the existing /usr/bin/wtc181-snapshot CLI for the LuCI page.
+BIN=/usr/bin/wtc181-snapshot
+SDIR=/etc/wtc181-snapshots
+
+printf 'Content-Type: application/json; charset=utf-8\n\n'
+
+esc(){
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'
+}
+
+q="${QUERY_STRING:-}"
+param(){
+  printf '%s' "$q" | tr '&' '\n' | sed -n "s/^$1=//p" | head -n1 \
+    | sed -e 's/+/ /g' -e 's/%20/ /g' -e 's/%2F/\//g' -e 's/%22/"/g' -e "s/%27/'/g" -e 's/%25/%/g'
+}
+
+result(){
+  printf '{"ok":%s,"msg":"%s"}\n' "$1" "$(esc "$2")"
+}
+
+action=$(param action)
+
+case "$action" in
+  status)
+    base=0
+    [ -f "$SDIR/baseline.txt" ] && base=1
+    bfiles=0
+    [ -f "$SDIR/baseline.txt" ] && bfiles=$(wc -l < "$SDIR/baseline.txt" | tr -d ' ')
+    mx=$(uci -q get wtc181-snapshot.general.max_snapshots 2>/dev/null || echo 5)
+    kp=$(uci -q get wtc181-snapshot.general.keep_across_upgrade 2>/dev/null || echo 0)
+    cnt=$(ls -d "$SDIR"/snap_* 2>/dev/null | wc -l | tr -d ' ')
+    printf '{"ok":true,"baseline":%s,"baseline_files":%s,"max":%s,"keep":%s,"count":%s}\n' \
+      "$base" "$bfiles" "$mx" "$kp" "$cnt"
+    ;;
+  list)
+    printf '{"ok":true,"items":['
+    first=1
+    for d in "$SDIR"/snap_*; do
+      [ -d "$d" ] || continue
+      iid=$(basename "$d")
+      iname=$(sed -n 's/^name=//p' "$d/meta.txt" 2>/dev/null | head -n1)
+      ifiles=$(sed -n 's/^files=//p' "$d/meta.txt" 2>/dev/null | head -n1)
+      idate=$(sed -n 's/^date=//p' "$d/meta.txt" 2>/dev/null | head -n1)
+      [ $first -eq 1 ] || printf ','
+      first=0
+      printf '{"id":"%s","name":"%s","files":"%s","date":"%s"}' \
+        "$(esc "$iid")" "$(esc "$iname")" "$(esc "$ifiles")" "$(esc "$idate")"
+    done
+    printf ']}\n'
+    ;;
+  init)
+    o=$("$BIN" init 2>&1); rc=$?
+    [ $rc -eq 0 ] && result true "$o" || result false "$o"
+    ;;
+  create)
+    name=$(param name)
+    o=$("$BIN" create "$name" 2>&1); rc=$?
+    [ $rc -eq 0 ] && result true "$o" || result false "$o"
+    ;;
+  delete)
+    raw=$(param id)
+    id=${raw#snap_}
+    case "$id" in ''|*[!/0-9A-Za-z-]*) result false 'invalid id'; exit 0;; esac
+    o=$("$BIN" delete "$id" 2>&1); rc=$?
+    [ $rc -eq 0 ] && result true "$o" || result false "$o"
+    ;;
+  restore)
+    raw=$(param id)
+    id=${raw#snap_}
+    case "$id" in ''|*[!/0-9A-Za-z-]*) result false 'invalid id'; exit 0;; esac
+    o=$("$BIN" restore "$id" 2>&1); rc=$?
+    [ $rc -eq 0 ] && result true "$o" || result false "$o"
+    ;;
+  setmax)
+    v=$(param v)
+    case "$v" in ''|*[!/0-9]*) result false 'invalid value'; exit 0;; esac
+    [ "$v" -ge 1 ] 2>/dev/null && [ "$v" -le 99 ] 2>/dev/null || { result false 'range 1-99'; exit 0; }
+    uci set wtc181-snapshot.general.max_snapshots="$v" >/dev/null 2>&1 && \
+      uci commit wtc181-snapshot >/dev/null 2>&1 && result true "max_snapshots=$v" || result false 'write failed'
+    ;;
+  setkeep)
+    v=$(param v)
+    case "$v" in 0|1) ;; *) result false 'invalid value'; exit 0;; esac
+    o=$("$BIN" set-keep "$v" 2>&1); rc=$?
+    [ $rc -eq 0 ] && result true "$o" || result false "$o"
+    ;;
+  *)
+    result false 'unknown action'
+    ;;
+esac

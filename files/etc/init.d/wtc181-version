@@ -1,0 +1,48 @@
+#!/bin/sh /etc/rc.common
+# FIX22/FIX26: publish our firmware identification into /etc/openwrt_release so
+# anything reading it (ubus system board, login banner) shows
+# "WTC181 ImmortalWrt <YYYYMMDD>" - the build date IS the version, there is no
+# vX.Y number any more. Runs on EVERY boot (not a one-shot uci-default), so an
+# in-system upgrade that keeps config immediately reflects the new image.
+# Source of truth: /etc/wtc181-builddate, stamped into the image at build time.
+START=95
+USE_PROCD=0
+
+VFILE=/etc/wtc181-builddate
+RELEASE=/etc/openwrt_release
+
+start() {
+	local ver desc rev
+	ver=$(cat "$VFILE" 2>/dev/null | tr -d ' \r\n')
+	case "$ver" in
+		[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+		*) ver=$(date +%Y%m%d) ;;
+	esac
+
+	# Keep the upstream revision in the description for traceability.
+	rev=$(sed -n "s/^DISTRIB_REVISION='\(.*\)'/\1/p" "$RELEASE" 2>/dev/null)
+	if [ -n "$rev" ]; then
+		desc="WTC181 ImmortalWrt $ver ($rev)"
+	else
+		desc="WTC181 ImmortalWrt $ver"
+	fi
+
+	# Replace DISTRIB_DESCRIPTION once (idempotent across reboots).
+	if [ -f "$RELEASE" ]; then
+		if grep -q '^DISTRIB_DESCRIPTION=' "$RELEASE"; then
+			sed -i "s|^DISTRIB_DESCRIPTION=.*|DISTRIB_DESCRIPTION='$desc'|" "$RELEASE"
+		else
+			printf "DISTRIB_DESCRIPTION='%s'\n" "$desc" >> "$RELEASE"
+		fi
+		# Also expose the build date in DISTRIB_RELEASE for clarity.
+		sed -i "s|^DISTRIB_RELEASE=.*|DISTRIB_RELEASE='$ver'|" "$RELEASE"
+
+		# rpcd caches /etc/openwrt_release; restart it so `ubus system board`
+		# (what the LuCI overview reads) picks up the new value immediately.
+		/etc/init.d/rpcd restart >/dev/null 2>&1 || true
+	fi
+}
+
+boot() {
+	start
+}

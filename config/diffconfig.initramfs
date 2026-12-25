@@ -1,0 +1,37 @@
+# Minimal Breed-flashable initramfs image for TP-Link WTC181
+# Unknown symbols are silently ignored by `make defconfig`.
+CONFIG_TARGET_ramips=y
+CONFIG_TARGET_ramips_mt7621=y
+CONFIG_TARGET_ramips_mt7621_DEVICE_tplink_wtc181=y
+CONFIG_TARGET_ROOTFS_INITRAMFS=y
+CONFIG_TARGET_INITRAMFS_COMPRESSION_LZMA=y
+
+# Required drivers / features
+CONFIG_PACKAGE_kmod-mt7915e=y
+CONFIG_PACKAGE_kmod-mt7915-firmware=y
+CONFIG_PACKAGE_kmod-mt76-connac-lib=y
+CONFIG_PACKAGE_kmod-gpio-button-hotplug=y
+CONFIG_PACKAGE_kmod-leds-gpio=y
+
+# WTC181 has no USB port
+# CONFIG_PACKAGE_kmod-usb-core is not set
+# CONFIG_PACKAGE_kmod-usb2 is not set
+# CONFIG_PACKAGE_kmod-usb3 is not set
+# CONFIG_PACKAGE_kmod-usb-common is not set
+# CONFIG_PACKAGE_kmod-usb-ehci is not set
+# CONFIG_PACKAGE_kmod-usb-xhci-hcd is not set
+# CONFIG_PACKAGE_kmod-usb-xhci-mtk is not set
+# CONFIG_PACKAGE_kmod-phy-mtk-tphy is not set
+
+# Minimal userspace
+CONFIG_PACKAGE_busybox=y
+CONFIG_PACKAGE_dropbear=y
+CONFIG_PACKAGE_wpad-basic-mbedtls=y
+CONFIG_PACKAGE_netifd=y
+CONFIG_PACKAGE_odhcp6c=y
+CONFIG_PACKAGE_odhcpd-ipv6only=y
+CONFIG_PACKAGE_ppp=y
+CONFIG_PACKAGE_ppp-mod-pppoe=y
+
+# Do not pull in unused extras
+# CONFIG_PACKAGE_luci is not set

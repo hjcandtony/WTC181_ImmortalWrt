@@ -1,0 +1,45 @@
+#!/bin/sh
+# WTC181 smart-wifi (prefer 5G) web backend. Wraps /usr/bin/wtc181-smartwifi.
+BIN=/usr/bin/wtc181-smartwifi
+
+printf 'Content-Type: application/json; charset=utf-8\n\n'
+
+esc(){
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'
+}
+
+# Full percent-decoding so Chinese SSIDs and special password characters
+# (& + = % / quotes, spaces) survive the URL round-trip intact.
+urldecode(){
+  printf '%b' "$(printf '%s' "$1" | sed -e 's/+/ /g' -e 's/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"
+}
+
+q="${QUERY_STRING:-}"
+param(){
+  urldecode "$(printf '%s' "$q" | tr '&' '\n' | sed -n "s/^$1=//p" | head -n1)"
+}
+
+result(){
+  printf '{"ok":%s,"msg":"%s"}\n' "$1" "$(esc "$2")"
+}
+
+action=$(param action)
+
+case "$action" in
+  status)
+    "$BIN" status 2>&1
+    ;;
+  on|off)
+    o=$("$BIN" "$action" 2>&1); rc=$?
+    [ $rc -eq 0 ] && result true "$o" || result false "$o"
+    ;;
+  setuni)
+    ssid=$(param ssid)
+    key=$(param key)
+    o=$("$BIN" setuni "$ssid" "$key" 2>&1); rc=$?
+    [ $rc -eq 0 ] && result true "$o" || result false "$o"
+    ;;
+  *)
+    result false 'unknown action'
+    ;;
+esac

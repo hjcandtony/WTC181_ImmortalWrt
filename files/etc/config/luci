@@ -1,0 +1,16 @@
+config core 'main'
+	option lang 'zh_cn'
+	option mediaurlbase '/luci-static/argon'
+	option resourcebase '/luci-static/resources'
+	option ubuspath '/ubus/'
+	option pollinterval '5'
+
+config themes 'themes'
+	option argon '/luci-static/argon'
+	option bootstrap '/luci-static/bootstrap'
+	option bootstrap_dark '/luci-static/bootstrap-dark'
+	option bootstrap_light '/luci-static/bootstrap-light'
+
+config languages 'languages'
+	option zh_cn 'zh_cn'
+	option en 'en'

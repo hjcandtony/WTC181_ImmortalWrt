@@ -1,0 +1,83 @@
+# Production sysupgrade firmware for TP-Link WTC181
+# UBI/UBIFS root (single autoresize "rootfs" volume). UBI remaps bad
+# erase blocks automatically, so config survives reboot EVEN IF a bad
+# block appears anywhere in the ubi partition (jffs2 could not do this).
+# Static DTS partitions: kernel@0x200000(4MiB) + ubi@0x600000(rest).
+# NOTE: KERNEL_INITRAMFS in the device mk still produces a companion
+# initramfs-kernel.bin in the same build, used as a recovery image.
+
+CONFIG_TARGET_ramips=y
+CONFIG_TARGET_ramips_mt7621=y
+CONFIG_TARGET_ramips_mt7621_DEVICE_tplink_wtc181=y
+CONFIG_TARGET_ROOTFS_UBIFS=y
+# CONFIG_TARGET_ROOTFS_SQUASHFS is not set
+# CONFIG_TARGET_ROOTFS_INITRAMFS is not set
+
+# LuCI web UI (Chinese + Argon theme) + uhttpd
+CONFIG_PACKAGE_luci=y
+CONFIG_PACKAGE_luci-theme-bootstrap=y
+CONFIG_PACKAGE_luci-theme-argon=y
+# ImmortalWrt master renamed po/zh-cn -> po/zh_Hans, and luci-i18n-* are
+# HIDDEN packages selected indirectly. Setting this single master switch
+# pulls in ALL Simplified Chinese translations (base, firewall, argon cfg...).
+# Writing CONFIG_PACKAGE_luci-i18n-*-zh-cn=y directly is dropped by defconfig.
+CONFIG_LUCI_LANG_zh_Hans=y
+CONFIG_PACKAGE_uhttpd=y
+CONFIG_PACKAGE_uhttpd-mod-ubus=y
+
+# Required drivers / features
+CONFIG_PACKAGE_kmod-mt7915e=y
+CONFIG_PACKAGE_kmod-mt7915-firmware=y
+CONFIG_PACKAGE_kmod-mt76-connac-lib=y
+CONFIG_PACKAGE_kmod-gpio-button-hotplug=y
+CONFIG_PACKAGE_kmod-leds-gpio=y
+
+# WTC181 has no USB port: remove every USB-related kernel package
+# CONFIG_PACKAGE_kmod-usb-core is not set
+# CONFIG_PACKAGE_kmod-usb2 is not set
+# CONFIG_PACKAGE_kmod-usb3 is not set
+# CONFIG_PACKAGE_kmod-usb-common is not set
+# CONFIG_PACKAGE_kmod-usb-ehci is not set
+# CONFIG_PACKAGE_kmod-usb-xhci-hcd is not set
+# CONFIG_PACKAGE_kmod-usb-xhci-mtk is not set
+# CONFIG_PACKAGE_kmod-phy-mtk-tphy is not set
+
+# Minimal userspace
+CONFIG_PACKAGE_busybox=y
+CONFIG_PACKAGE_dropbear=y
+CONFIG_PACKAGE_wpad-basic-mbedtls=y
+CONFIG_PACKAGE_netifd=y
+CONFIG_PACKAGE_odhcp6c=y
+CONFIG_PACKAGE_odhcpd-ipv6only=y
+CONFIG_PACKAGE_ppp=y
+CONFIG_PACKAGE_ppp-mod-pppoe=y
+CONFIG_PACKAGE_luci-proto-ppp=y
+
+# UBI maintenance tools (mtd for flashing, ubi-utils for ubinfo/ubirename)
+CONFIG_PACKAGE_mtd=y
+CONFIG_PACKAGE_ubi-utils=y
+
+# ---------------------------------------------------------------------------
+# VPN toolkit - COMPILED IN, but DISABLED by default.
+# Why compile in: kmod-* are bound to this custom kernel ABI and CANNOT be
+# installed later from a repo. Userspace tools could be added later, but are
+# included here so everything is ready. To use one, just configure it in LuCI
+# (or enable its init script) - no firmware rebuild needed.
+# Nothing here starts by itself: WireGuard/OpenVPN have NO interface defined
+# in /etc/config/network, and strongSwan init scripts are disabled by the
+# files/etc/uci-defaults/99-vpn-default-off hook.
+# --- WireGuard ---
+CONFIG_PACKAGE_kmod-wireguard=y
+CONFIG_PACKAGE_wireguard-tools=y
+CONFIG_PACKAGE_luci-proto-wireguard=y
+# --- OpenVPN (openssl variant = widest server compatibility) ---
+CONFIG_PACKAGE_kmod-tun=y
+CONFIG_PACKAGE_openvpn-openssl=y
+CONFIG_PACKAGE_luci-proto-openvpn=y
+# --- IPsec / strongSwan (minimal IKEv2 set + VPN server UI) ---
+CONFIG_PACKAGE_strongswan-minimal=y
+CONFIG_PACKAGE_luci-app-ipsec-vpnd=y
+# --- VLAN 802.1Q sub-interfaces (user NEEDS VLAN: trunks / router-on-a-stick) ---
+# FIX15: KEPT. Do NOT remove - without this kmod you cannot create eth0.x
+# VLAN sub-interfaces in LuCI /etc/config/network.
+CONFIG_PACKAGE_kmod-8021q=y

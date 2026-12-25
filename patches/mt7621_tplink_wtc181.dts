@@ -1,0 +1,465 @@
+// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+/*
+ * TP-Link WTC181 / WUC181
+ * MT7621DAT + MT7915DAN/MT7905DAN + MT7975DN, 128 MB NAND, 128 MB DDR3
+ *
+ * Simplified OpenWrt/Breed partition table for WTC181.
+ * Keep Breed untouched in factory_boot and expose one firmware MTD
+ * partition from the Breed firmware offset to the end of flash.
+ * Do not use NMBM here: the vendor log shows a fixed partition table
+ * plus factory BBT, not "NMBM attached".
+ */
+
+#include "mt7621.dtsi"
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+
+/ {
+	compatible = "tplink,wtc181", "mediatek,mt7621-soc";
+	model = "TP-Link WTC181";
+
+	aliases {
+		/* LED aliases are intentionally omitted: procd would pin one
+		 * LED to a fixed state and fight with wtc181-netled. Both
+		 * power LEDs start from DTS default-on and are then driven by
+		 * the WAN state daemon.
+		 */
+		label-mac-device = &gmac0;
+	};
+
+	chosen {
+		/*
+		 * Breed flashes the whole sysupgrade.bin at 0x200000 and boots
+		 * the uImage there. Static partitions:
+		 *   mtd0 = factory_boot (Breed, read-only)
+		 *   mtd1 = kernel       @ 0x200000, 4 MiB
+		 *   mtd2 = ubi          @ 0x600000 .. end of flash
+		 * UBI attaches mtd2 and mounts the single "rootfs" UBIFS volume
+		 * (autoresize). UBI remaps bad eraseblocks automatically, so a
+		 * bad block anywhere in the ubi partition is self-healing.
+		 */
+		bootargs = "console=ttyS0,115200 ubi.mtd=ubi root=ubi0:rootfs rootfstype=ubifs";
+	};
+
+	keys {
+		compatible = "gpio-keys";
+
+		button-reset {
+			label = "reset";
+			gpios = <&gpio 8 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RESTART>;
+		};
+
+		button-wps {
+			label = "wps";
+			gpios = <&gpio 6 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_WPS_BUTTON>;
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		/* WTC181 dual-colour power LED, both ACTIVE_HIGH (measured):
+		 *   red   = GPIO4
+		 *   green = GPIO3
+		 * Keep both on from the moment the LED driver probes;
+		 * /usr/bin/wtc181-netled takes over for WAN status.
+		 */
+		led_power_red: led-power-red {
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_POWER;
+			gpios = <&gpio 4 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "default-on";
+		};
+
+		led_power_green: led-power-green {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_POWER;
+			gpios = <&gpio 3 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "default-on";
+		};
+
+		led_wan_orange: led-wan-orange {
+			color = <LED_COLOR_ID_AMBER>;
+			function = LED_FUNCTION_WAN;
+			gpios = <&gpio 14 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "mt7530-0:00:link";
+		};
+
+		led_lan: led-lan {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio 15 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "mt7530-0:01:link";
+		};
+
+		led_wifi5g: led-wifi5g {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WLAN;
+			function-enumerator = <5>;
+			gpios = <&gpio 16 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "phy1tpt";
+		};
+
+		led_wifi2g: led-wifi2g {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WLAN;
+			function-enumerator = <2>;
+			gpios = <&gpio 18 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "phy0tpt";
+		};
+
+		led_wan_green: led-wan-green {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WAN;
+			gpios = <&gpio 45 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "mt7530-0:00:link";
+		};
+	};
+};
+
+&nand {
+	status = "okay";
+
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		partition@0 {
+			label = "factory_boot";
+			reg = <0x000000 0x040000>;
+			read-only;
+		};
+
+		/*
+		 * breed-mt7621-r3g writes and boots the firmware at 0x200000.
+		 * WiFi EEPROM is inlined in the wifi node and the LAN MAC is
+		 * inlined in gmac0, so no nvmem/art partition is needed.
+		 *
+		 * fix9 UBI/UBIFS layout (replaces the fix7/8 single "firmware"
+		 * partition + mtdsplit + jffs2 overlay):
+		 *   kernel: raw uImage, 4 MiB, booted directly by Breed.
+		 *   ubi:    UBI image with one autoresize "rootfs" UBIFS volume;
+		 *           covers the REST of the flash, including any bad block.
+		 *
+		 * Why UBI: jffs2 (fix7/8) has ZERO tolerance for bad blocks. On
+		 * this unit erase block 913 (absolute 0x7dc0000) is a real bad
+		 * block; jffs2 scanning it failed the whole overlay and fell back
+		 * to tmpfs (config lost every reboot). A fixed truncation (fix8)
+		 * only helps THIS unit - bad blocks differ per device, so a
+		 * one-size-fits-all firmware needs UBI. UBI scans all PEBs, skips
+		 * bad ones and remaps them onto reserved good PEBs (-E 5 in
+		 * UBINIZE_OPTS), so a bad block at ANY offset is self-healing.
+		 */
+		partition@200000 {
+			label = "kernel";
+			reg = <0x200000 0x400000>;
+		};
+
+		partition@600000 {
+			label = "ubi";
+			reg = <0x600000 0x7a00000>;
+		};
+	};
+};
+
+&pcie {
+	status = "okay";
+};
+
+&pcie1 {
+	wifi@0,0 {
+		compatible = "mediatek,mt76";
+		reg = <0x0000 0 0 0 0>;
+		mediatek,disable-radar-background;
+		/* EEPROM: inline calibration data via mediatek,eeprom-data so
+		 * the driver's first-choice path succeeds without any warning.
+		 * The vendor art partition on this unit contains garbage.
+		 */
+		mediatek,eeprom-data = [
+			15 79 00 00 00 0c 43 26 46 78 00 0c 43 26 59 97
+			15 79 c3 14 00 80 02 00 15 79 c3 14 ed a0 01 00
+			16 79 c3 14 00 80 02 00 16 79 c3 14 ed a0 01 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 80 00 00 00 00 00
+			01 00 80 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			30 04 06 00 00 00 07 ae c3 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 46 04 a6 43 1c 7c d6 84
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			92 52 06 aa 28 00 00 15 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			01 00 fe fd fd fd f8 f9 01 00 fe fd fd fd f8 f9
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 34 12
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 e4 e4 ee ee fa fa
+			06 06 16 16 df df e7 e7 f3 f3 fb fb 03 03 0b 0b
+			25 25 c2 c2 c2 c2 c2 c1 00 c2 00 c2 c2 c1 81 81
+			84 85 c2 c2 c2 c1 80 81 83 84 00 c2 c2 c2 c1 81
+			81 84 84 87 87 c2 c2 c2 c1 00 81 83 84 87 87 c2
+			c2 c2 c1 81 81 84 84 87 87 c2 c2 c2 c1 81 81 84
+			84 87 87 c2 c2 c2 c1 81 81 84 84 87 87 c4 c4 c2
+			c1 00 c4 00 c4 c2 c1 00 82 83 85 c4 c4 c2 c1 00
+			82 83 85 00 c4 c4 c2 c1 00 82 83 85 00 00 00 c4
+			c4 c2 c1 00 82 83 85 86 86 c4 c4 c2 c1 00 82 83
+			85 85 85 c4 c4 c2 c1 00 82 83 85 85 85 c4 c4 c2
+			c1 00 82 83 85 86 86 c4 c4 c2 c1 00 82 83 85 86
+			86 c4 c4 c2 c1 00 82 83 85 86 86 02 27 00 02 27
+			00 02 27 00 02 27 00 00 99 99 99 aa aa aa aa aa
+			aa 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 4c 58 65
+			71 7d 00 4d 59 65 72 7e 00 4c 58 64 70 7c 00 4c
+			58 64 70 7c 88 88 88 88 03 03 03 26 26 26 26 26
+			26 26 26 00 03 03 03 26 26 26 26 26 26 26 26 00
+			03 03 03 26 26 26 26 26 26 26 26 00 03 03 03 26
+			26 26 26 26 26 26 26 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 99 99 99 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 11 11 11 11 11 11
+			00 00 00 00 00 00 bb bb bb bb bb bb 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 bb bb bb bb bb bb
+			08 42 51 51 63 74 08 42 51 51 64 74 08 42 51 51
+			64 74 08 42 51 51 64 74 08 42 51 51 64 74 08 42
+			51 51 64 74 08 43 54 54 66 74 08 42 56 56 68 74
+			08 42 51 51 63 72 08 42 51 51 63 74 08 42 50 50
+			63 74 08 42 51 51 63 75 08 42 51 51 63 74 08 42
+			51 51 63 74 08 42 53 53 65 76 08 42 55 55 66 79
+			08 42 51 51 64 74 08 42 51 51 64 75 08 42 51 51
+			64 75 08 42 51 51 65 75 08 43 51 51 64 75 08 44
+			52 52 65 76 08 44 54 54 67 78 08 43 56 56 68 7a
+			08 42 51 51 63 74 08 43 52 52 64 76 08 42 51 51
+			64 74 08 42 51 51 64 74 08 44 53 53 66 77 08 44
+			53 53 66 77 08 44 55 55 68 79 08 43 57 57 69 7b
+			ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+			ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 f8 00 00 03 00 fa 00 03 07 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 32
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 07 00 fa 01 00 f0 00 eb f2 00 00
+			00 00 aa 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 07 00 fa
+			01 00 f4 00 f0 f4 00 00 00 00 b0 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 05 00 fa ff 00 ef 00 ea f0 00 00
+			00 00 a8 00 00 00 00 00 00 00 00 00 00 26 25 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 88 00 90
+			00 88 00 90 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 eb 98 65 43 22 00 98 00 db a8 65 44 31 00
+			87 00 dc b9 76 53 22 00 87 00 da 97 54 32 21 00
+			97 00 0c 0c 0c 0c 0c 0d 0c 0d 00 00 00 00 00 03
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			83 82 85 85 00 00 00 00 00 00 00 00 00 00 00 00
+			00 e8 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			43 c0 c3 c0 43 c1 43 c1 c0 cd 40 cc 40 cb 42 ca
+			3e cc 3e cc 3d cc 40 ca be cb be ca 3e cb c0 ca
+			3e cc 3e cc 3e cc be ca c0 cd c0 cb 40 cb 42 ca
+			be cb 3e cb 3e cb 3e cc 40 ce c0 ca 40 ca c0 c9
+			40 c9 40 c9 40 c9 40 c9 00 00 00 00 00 00 00 00
+			41 cd 41 cd 41 cd 41 cd 00 00 00 00 00 00 00 00
+			c0 cf c0 cf c0 cf c0 cf c0 cf c0 cf c0 cf c0 cf
+			c0 ce c0 ce c0 ce c0 ce c0 ce c0 ce c0 ce c0 ce
+			c0 d3 c0 d1 40 d1 c0 d0 c0 d1 c0 d1 c0 d1 40 d3
+			40 d4 40 d1 c0 d0 40 d0 c0 d0 c0 d0 c0 d0 40 d0
+			02 ae 00 00 00 01 c0 00 b6 84 84 00 00 00 00 00
+			10 56 64 65 b5 8d be e0 18 18 18 18 18 18 18 18
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 4c 58 64 70 7b 00 4c 58 64 71 7c 00 4b 58 63
+			70 7a 00 4b 58 63 70 7a 00 00 00 00 08 48 48 5a
+			69 7a 08 48 48 5a 69 7a 08 48 48 5a 69 7a 08 48
+			48 5a 69 7a 08 48 48 5a 69 7a 08 48 48 5a 69 7a
+			08 48 48 5a 69 7a 08 48 48 5a 69 7a 08 48 48 5a
+			6c 75 08 48 48 5a 6c 75 08 48 48 5a 6c 75 08 48
+			48 5a 6c 75 08 48 48 5a 6c 75 08 48 48 5a 6c 75
+			08 48 48 5a 6c 75 08 48 48 5a 6c 75 08 47 47 5a
+			69 7a 08 49 49 59 6c 79 08 48 48 59 6b 79 08 48
+			48 5a 6c 78 08 49 49 58 69 78 08 49 49 58 69 78
+			08 48 48 58 6b 78 08 4a 4a 5b 6d 79 08 46 46 58
+			69 79 08 48 48 59 6b 79 08 48 48 59 6b 78 08 48
+			48 59 6c 78 08 49 49 58 68 78 08 49 49 58 68 78
+			08 49 49 57 6b 78 08 4a 4a 5b 6c 79 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 01 ff fe
+			fd fb 00 ff ff fe fd fa 00 ff ff fe fd fa 00 ff
+			ff fe fd fa 00 ff ff fe fd fa 00 00 fe fc fb fa
+			00 ff fe fc fc f9 00 ff fe fc fb f8 00 ff fe fc
+			fa fa 00 ff fe fc fa fa 00 01 ff fd fa fa 00 fe
+			00 fd fc fc 00 fe ff fd fb fb 00 fe 00 fd fc fb
+			00 fe 00 fd fb fc 00 02 ff ff ff fe 00 fd ff fe
+			00 fe 00 fd ff ff 00 fe 00 fd ff fe 00 fe 00 fe
+			ff ff 00 fe 13 00 f0 d6 c6 af a0 86 13 00 f0 d6
+			c6 af a0 86 13 00 f0 d8 c6 af 9e 86 13 00 f0 d8
+			c6 af 9e 86 13 00 f3 d8 c8 b1 a0 87 13 00 f3 d8
+			c8 b1 a0 87 10 00 ed d5 c5 ac 9b 84 10 00 ed d5
+			c5 ac 9b 84 10 00 f0 d5 c5 ad 9e 86 10 00 f0 d5
+			c5 ad 9e 86 10 00 f0 d8 c5 af 9e 88 10 00 f0 d8
+			c5 af 9e 88 0e 00 ee d6 c3 ad 9d 83 0e 00 ee d6
+			c3 ad 9d 83 10 00 f0 da c7 ac 9e 84 10 00 f0 da
+			c7 ac 9e 84 0f 00 ef d5 c6 ae 9f 86 0f 00 ef d5
+			c6 ae 9f 86 10 00 ef da c7 ae 9d 85 10 00 ef da
+			c7 ae 9d 85 0f 00 ef d5 c7 af 9f 86 0f 00 ef d5
+			c7 af 9f 86 10 00 f0 d8 c6 ae 9d 87 10 00 f0 d8
+			c6 ae 9d 87 12 00 ef d7 c8 af 9f 89 12 00 ef d7
+			c8 af 9f 89 10 00 ef d7 c7 ae a0 88 10 00 ef d7
+			c7 ae a0 88 10 00 f1 d9 ca b0 a1 89 10 00 f1 d9
+			ca b0 a1 89 10 00 ee d8 c9 b0 a0 86 10 00 ee d8
+			c9 b0 a0 86 ff 00 fe 00 04 06 02 01 ff 00 fe 00
+			04 06 02 01 03 00 fc fa fa fb f5 f6 03 00 fc fa
+			fa fb f5 f6 02 00 fc f9 f9 fa f3 f3 02 00 fc f9
+			f9 fa f3 f3 01 00 fc f9 f8 f9 f2 f2 01 00 fc f9
+			f8 f9 f2 f2 00 00 fd fa fa fa f5 f4 00 00 fd fa
+			fa fa f5 f4 00 00 fe fc fd fd f8 fa 00 00 fe fc
+			fd fd f8 fa ff 00 fe fc fd fe f7 f9 ff 00 fe fc
+			fd fe f7 f9 fe 00 fe fc ff fe f9 f7 fe 00 fe fc
+			ff fe f9 f7 ff 00 ff 00 05 07 03 04 ff 00 ff 00
+			05 07 03 04 01 00 fc fa fa fb f5 f6 01 00 fc fa
+			fa fb f5 f6 01 00 fd fb fb fc f7 f7 01 00 fd fb
+			fb fc f7 f7 00 00 fd fb fc fd f8 f9 00 00 fd fb
+			fc fd f8 f9 ff 00 fc fc fc fe f7 fa ff 00 fc fc
+			fc fe f7 fa 00 00 fd fd fe 00 fd fe 00 00 fd fd
+			fe 00 fd fe ff 00 fd fd fe 01 fc fb ff 00 fd fd
+			fe 01 fc fb ff 00 fd fe 00 01 fe 04 ff 00 fd fe
+			00 01 fe 04 00 00 00 00 00 00 00 00 00 00 00 00
+			de e8 f4 00 0c d9 e1 ed f5 01 09 11 00 00 00 00
+			01 00 fc f9 f9 f8 f2 f3 01 00 fc f9 f9 f8 f2 f3
+			02 00 fd fa fa f8 f2 f3 02 00 fd fa fa f8 f2 f3
+			00 00 fd fc fc fc f7 f5 00 00 fd fc fc fc f7 f5
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+		];
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		band@0 {
+			reg = <0>;
+		};
+
+		band@1 {
+			reg = <1>;
+		};
+	};
+};
+
+&gmac0 {
+	mac-address = [00 0c 43 26 46 79];
+};
+
+&switch0 {
+	ports {
+		/*
+		 * WTC181 has four external RJ45 sockets. The vendor DTB maps
+		 * switch port 0 to the WAN socket and ports 1..3 to LAN1..LAN3.
+		 * Port 4 is not exposed on this board.
+		 */
+		port@0 {
+			status = "okay";
+			label = "wan";
+		};
+
+		port@1 {
+			status = "okay";
+			label = "lan1";
+		};
+
+		port@2 {
+			status = "okay";
+			label = "lan2";
+		};
+
+		port@3 {
+			status = "okay";
+			label = "lan3";
+		};
+
+		port@4 {
+			status = "disabled";
+			label = "lan4";
+		};
+	};
+};
+
+&state_default {
+	gpio {
+		groups = "i2c", "uart3", "jtag", "wdt";
+		function = "gpio";
+	};
+};

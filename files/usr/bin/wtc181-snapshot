@@ -1,0 +1,90 @@
+#!/bin/sh
+# WTC181 snapshot manager (validation build 2026-12-10)
+SDIR=/etc/wtc181-snapshots
+BASE=$SDIR/baseline.txt
+
+log(){ echo "[snap] $*"; }
+die(){ echo "[snap] ERROR: $*" >&2; exit 1; }
+max_snapshots(){ uci -q get wtc181-snapshot.general.max_snapshots 2>/dev/null || echo 5; }
+
+scan_files(){
+  find / -xdev -type f 2>/dev/null \
+    | grep -v "^$SDIR/" | grep -v '^/tmp/' | grep -v '^/var/' \
+    | grep -v '^/proc/' | grep -v '^/sys/' | grep -v '^/dev/' \
+    | LC_ALL=C sort | while IFS= read -r f; do
+      sz=$(wc -c < "$f" 2>/dev/null) || continue
+      md=$(md5sum "$f" 2>/dev/null | cut -d' ' -f1) || continue
+      printf '%s|%s|%s\n' "$f" "$sz" "$md"
+    done
+}
+
+cmd_init(){
+  mkdir -p "$SDIR" || die "cannot mkdir $SDIR"
+  [ -f "$BASE" ] && die "baseline exists; use 'init --force' to reset"
+  log "scanning filesystem for baseline (few seconds)..."
+  scan_files > "$BASE.tmp" || die "scan failed"
+  mv "$BASE.tmp" "$BASE"
+  log "baseline created: $(wc -l < "$BASE") files"
+}
+
+cmd_create(){
+  name="$1"; [ -n "$name" ] || name="$(date +%Y%m%d-%H%M%S)"
+  [ -f "$BASE" ] || die "no baseline; run 'init' first"
+  cnt=$(ls -d "$SDIR"/snap_* 2>/dev/null | wc -l)
+  mx=$(max_snapshots)
+  [ "$cnt" -lt "$mx" ] || die "snapshot limit reached ($cnt/$mx); delete one first"
+  id="$(date +%Y%m%d-%H%M%S)-$$"
+  d="$SDIR/snap_$id"
+  mkdir -p "$d" || die "cannot create $d"
+  scan_files > "$SDIR/.scan.tmp" || die "scan failed"
+  awk -F'|' 'NR==FNR{b[$1]=$2"|"$3;next} {if(!($1 in b)||b[$1]!=$2"|"$3)print $1}' "$BASE" "$SDIR/.scan.tmp" > "$d/changed.txt"
+  n=$(wc -l < "$d/changed.txt")
+  if [ "$n" -gt 0 ]; then tar -czf "$d/payload.tar.gz" -T "$d/changed.txt" 2>/dev/null; else : > "$d/payload.tar.gz"; fi
+  printf 'id=%s\nname=%s\ndate=%s\nfiles=%s\n' "$id" "$name" "$(date)" "$n" > "$d/meta.txt"
+  rm -f "$SDIR/.scan.tmp"
+  log "created snap_$id '$name': $n changed/new files"
+}
+
+cmd_list(){
+  [ -d "$SDIR" ] || { log "no snapshots"; return 0; }
+  for d in "$SDIR"/snap_*; do
+    [ -d "$d" ] || continue
+    printf '%s  ' "$(basename "$d")"
+    grep -E '^(name|files)=' "$d/meta.txt" 2>/dev/null | tr '\n' ' '
+    echo
+  done
+}
+
+cmd_delete(){
+  id="$1"; [ -n "$id" ] || die "usage: delete <id>"
+  d="$SDIR/snap_$id"
+  [ -d "$d" ] || die "no such snapshot: $id"
+  rm -rf "$d" && log "deleted snap_$id"
+}
+
+cmd_restore(){
+  id="$1"; [ -n "$id" ] || die "usage: restore <id>"
+  d="$SDIR/snap_$id"; [ -f "$d/payload.tar.gz" ] || die "no such snapshot: $id"
+  log "restoring snap_$id ..."
+  tar -xzf "$d/payload.tar.gz" -C / 2>/dev/null || die "unpack failed"
+  log "restore done. run 'sync && reboot' to finish."
+}
+
+cmd_setkeep(){
+  v="$1"; case "$v" in 1|0) ;; *) die "usage: set-keep 0|1";; esac
+  uci set wtc181-snapshot.general.keep_across_upgrade="$v"; uci commit wtc181-snapshot
+  if grep -q '^/etc/wtc181-snapshots' /etc/sysupgrade.conf 2>/dev/null; then ex=1; else ex=0; fi
+  if [ "$v" = 1 ] && [ "$ex" = 0 ]; then echo '/etc/wtc181-snapshots' >> /etc/sysupgrade.conf; fi
+  if [ "$v" = 0 ] && [ "$ex" = 1 ]; then sed -i '\#^/etc/wtc181-snapshots#d' /etc/sysupgrade.conf; fi
+  log "keep_across_upgrade=$v"
+}
+
+case "$1" in
+  init) [ "$2" = "--force" ] && rm -f "$BASE"; cmd_init;;
+  create) shift; cmd_create "$@";;
+  list) cmd_list;;
+  delete) shift; cmd_delete "$@";;
+  restore) shift; cmd_restore "$@";;
+  set-keep) shift; cmd_setkeep "$@";;
+  *) echo "usage: $0 {init|create|list|delete|restore|set-keep}";;
+esac

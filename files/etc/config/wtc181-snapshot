@@ -1,0 +1,5 @@
+
+config general 'general'
+	option max_snapshots '2'
+	option keep_across_upgrade '0'
+

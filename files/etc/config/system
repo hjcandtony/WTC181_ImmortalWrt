@@ -1,0 +1,17 @@
+config system
+	option hostname 'WTC181'
+	# POSIX TZ: CST-8 = UTC+8 (China Standard Time). Using the POSIX form
+	# instead of a zoneinfo name makes it work WITHOUT the zoneinfo package,
+	# which is not shipped in this image. Verified on-device: `TZ=CST-8 date`
+	# prints Beijing time correctly. zonename stays for LuCI display.
+	option timezone 'CST-8'
+	option zonename 'Asia/Shanghai'
+	option ttylogin '0'
+	option log_size '64'
+	option urandom_seed '0'
+
+config timeserver 'ntp'
+	option enabled '1'
+	option enable_server '0'
+	list server 'ntp.aliyun.com'
+	list server 'time.cloud.tencent.com'

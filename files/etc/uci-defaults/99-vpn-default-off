@@ -1,0 +1,23 @@
+#!/bin/sh
+# All VPN packages are compiled into this image but must stay OFF by default.
+# Run once on first boot; the script self-deletes after uci-defaults finishes.
+#
+# - WireGuard / OpenVPN are netifd proto based: they only start when an
+#   interface with `option proto 'wireguard'` / `'openvpn'` exists in
+#   /etc/config/network. We do NOT ship any such interface, so they stay down.
+# - strongSwan ships init scripts (ipsec, swanctl) that are disabled by default
+#   in OpenWrt. Disable them explicitly here as a safety net.
+#
+# To use a VPN later, configure it in LuCI (VPN menu) and enable/start it.
+# No firmware rebuild is needed - the drivers and tools are already present.
+
+# luci-app-ipsec-vpnd ships an extra init script "ipsec-vpnd" that starts
+# automatically and logs "ubus call service set {} (Invalid argument)" when
+# no VPN tunnel is configured. Disable it too so a clean boot has no noise.
+for svc in ipsec swanctl ipsec-vpnd; do
+    if [ -x "/etc/init.d/$svc" ]; then
+        "/etc/init.d/$svc" disable >/dev/null 2>&1
+    fi
+done
+
+exit 0

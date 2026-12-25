@@ -1,0 +1,105 @@
+#!/bin/sh
+# WTC181 dual-colour power LED WAN state machine.
+#
+# Hardware (measured):
+#   red   = GPIO4, ACTIVE_HIGH -> /sys/class/leds/red:power/brightness
+#   green = GPIO3, ACTIVE_HIGH -> /sys/class/leds/green:power/brightness
+#
+# DTS keeps both LEDs default-on so they come up together as soon as the
+# kernel LED driver probes. This daemon takes over afterwards:
+#   WAIT    (WAN pending / no IP / no default route / PPPoE dialling):
+#           green off, red blinking
+#   ONLINE  (WAN up + default route + target pingable):
+#           red off, green solid on
+#   OFFLINE (dial failed / no upstream / target unreachable after timeout):
+#           red solid on, green off
+#
+# No kernel LED trigger module is required; blinking is done by writing
+# brightness directly, which keeps this compatible with ImmortalWrt master.
+
+RED_LED="${RED_LED:-}"
+GREEN_LED="${GREEN_LED:-}"
+PING_TARGET="${PING_TARGET:-223.5.5.5}"
+WAIT_TIMEOUT="${WAIT_TIMEOUT:-120}"
+PING_INTERVAL="${PING_INTERVAL:-30}"
+CHECK_INTERVAL="${CHECK_INTERVAL:-5}"
+
+find_power_led() {
+	colour="$1"
+	for d in /sys/class/leds/*; do
+		case "$d" in
+			*"$colour":power*)
+				if [ -w "$d/brightness" ]; then
+					echo "$d/brightness"
+					return 0
+				fi
+				;;
+		esac
+	done
+	return 1
+}
+
+[ -n "$RED_LED" ] || RED_LED="$(find_power_led red)"
+[ -n "$GREEN_LED" ] || GREEN_LED="$(find_power_led green)"
+[ -w "$RED_LED" ] || RED_LED=/sys/class/leds/red:power/brightness
+[ -w "$GREEN_LED" ] || GREEN_LED=/sys/class/leds/green:power/brightness
+[ -w "$RED_LED" ] || exit 1
+[ -w "$GREEN_LED" ] || exit 1
+
+set_state() {
+	printf '%s\n' "$1" > "$RED_LED" 2>/dev/null
+	printf '%s\n' "$2" > "$GREEN_LED" 2>/dev/null
+}
+
+blink_red() {
+	set_state 1 0
+	sleep 1
+	set_state 0 0
+	sleep 1
+}
+
+start_ts=$(date +%s)
+last_ping=0
+online=0
+
+while :; do
+	# WISP support: upstream can be wired WAN (PPPoE/DHCP) or WiFi WAN
+	# (wwan). Consider the link up if EITHER interface reports up:true.
+	wan_up=0
+	wan_pending=0
+	for iface in wwan wan; do
+		wan_json=$(ifstatus "$iface" 2>/dev/null || echo '{}')
+		printf '%s' "$wan_json" | grep -q '"up":[[:space:]]*true' && wan_up=1
+		printf '%s' "$wan_json" | grep -q '"pending":[[:space:]]*true' && wan_pending=1
+	done
+
+	now=$(date +%s)
+	elapsed=$((now - start_ts))
+
+	has_default=0
+	ip route 2>/dev/null | grep -q '^default ' && has_default=1
+
+	if [ "$wan_up" = 1 ] && [ "$has_default" = 1 ]; then
+		if [ "$online" = 0 ] || [ $((now - last_ping)) -ge "$PING_INTERVAL" ]; then
+			if ping -c 1 -W 2 "$PING_TARGET" >/dev/null 2>&1; then
+				online=1
+			else
+				online=0
+			fi
+			last_ping=$now
+		fi
+	else
+		online=0
+		last_ping=0
+	fi
+
+	if [ "$online" = 1 ]; then
+		set_state 0 1
+	elif [ "$wan_pending" = 1 ] || [ "$elapsed" -lt "$WAIT_TIMEOUT" ]; then
+		blink_red
+	else
+		set_state 1 0
+	fi
+
+	sleep "$CHECK_INTERVAL"
+done
