@@ -4,15 +4,18 @@ on:
   workflow_dispatch:
     inputs:
       kernel_branch:
-        description: 'Kernel / ImmortalWrt branch'
+        description: 'ImmortalWrt STABLE release / kernel (all official stable, no SNAPSHOT)'
         required: true
-        default: 'master (Linux 6.18, latest)'
+        default: 'v25.12.2 (Linux 6.12.103, stable)'
         type: choice
         options:
-          - 'master (Linux 6.18, latest)'
-          - 'openwrt-25.12 (Linux 6.12)'
-          - 'openwrt-24.10 (Linux 6.6, LTS)'
-          - 'openwrt-23.05 (Linux 5.15, LTS)'
+          - 'v25.12.2 (Linux 6.12.103, stable)'
+          - 'v24.10.7 (Linux 6.6.159, stable LTS)'
+      lan_mac:
+        description: 'LAN MAC (gmac0, format XX:XX:XX:XX:XX:XX)'
+        required: true
+        default: '00:0C:43:26:46:79'
+        type: string
       wifi_mac_2g:
         description: '2.4G WiFi MAC (replace with your own!)'
         required: true
@@ -46,16 +49,19 @@ jobs:
       - name: Resolve kernel / ImmortalWrt branch
         run: |
           set -e
+          # FIX27: ONLY official ImmortalWrt STABLE release tags. No master /
+          # openwrt-XX.XX rolling branches = no SNAPSHOT builds and no apk
+          # snapshot bugs. openwrt-23.05 / Linux 5.15 was removed per user
+          # (bootloop on this board).
           case "${{ inputs.kernel_branch }}" in
-            'master (Linux 6.18, latest)')     SRC_BRANCH=master;         KVER=6.18;;
-            'openwrt-25.12 (Linux 6.12)')      SRC_BRANCH=openwrt-25.12;  KVER=6.12;;
-            'openwrt-24.10 (Linux 6.6, LTS)')  SRC_BRANCH=openwrt-24.10;  KVER=6.6;;
-            'openwrt-23.05 (Linux 5.15, LTS)') SRC_BRANCH=openwrt-23.05;  KVER=5.15;;
+            'v25.12.2 (Linux 6.12.103, stable)')    SRC_BRANCH=v25.12.2; RELVER=25.12.2; KVER=6.12.103;;
+            'v24.10.7 (Linux 6.6.159, stable LTS)') SRC_BRANCH=v24.10.7; RELVER=24.10.7; KVER=6.6.159;;
             *) echo "ERROR: unknown kernel_branch '${{ inputs.kernel_branch }}'"; exit 1;;
           esac
           echo "SRC_BRANCH=$SRC_BRANCH" >> "$GITHUB_ENV"
+          echo "RELVER=$RELVER" >> "$GITHUB_ENV"
           echo "KVER=$KVER" >> "$GITHUB_ENV"
-          echo "Selected: $SRC_BRANCH (Linux $KVER)"
+          echo "Selected STABLE release: $SRC_BRANCH (ImmortalWrt $RELVER, Linux $KVER)"
 
       - name: Free disk space
         run: |
@@ -80,11 +86,24 @@ jobs:
 
       # Clone BEFORE restoring any cache, otherwise actions/cache creates
       # the openwrt/ directory and git clone fails with "already exists".
-      - name: Clone ImmortalWrt
+      - name: Clone ImmortalWrt (official stable tag)
         run: |
           rm -rf openwrt
           git clone --depth 1 -b "${{ env.SRC_BRANCH }}" \
             https://github.com/immortalwrt/immortalwrt.git openwrt
+          # FIX27 stable-release guard: refuse to build if the checkout is not
+          # an official tagged release or its feeds are not pinned to fixed
+          # commits. This guarantees kernel AND all packages come from stable.
+          grep -q "^VERSION_NUMBER:=.*,${RELVER})" openwrt/include/version.mk \
+            || { echo "ERROR: checkout is not stable ImmortalWrt $RELVER"; grep VERSION_NUMBER openwrt/include/version.mk; exit 1; }
+          if grep -qi 'SNAPSHOT' openwrt/include/version.mk; then
+            echo "ERROR: SNAPSHOT marker found in stable checkout"; exit 1
+          fi
+          FEEDS=$(grep -cE '^src-git .*\^[0-9a-f]{40}$' openwrt/feeds.conf.default || true)
+          TOTAL=$(grep -cE '^src-git ' openwrt/feeds.conf.default || true)
+          [ "$FEEDS" = "$TOTAL" ] && [ "$TOTAL" -ge 5 ] \
+            || { echo "ERROR: feeds are not pinned to fixed stable commits ($FEEDS/$TOTAL)"; cat openwrt/feeds.conf.default; exit 1; }
+          echo "OK: official stable ImmortalWrt $RELVER with $TOTAL pinned feeds"
 
       - name: Cache downloads
         uses: actions/cache@v4
@@ -146,7 +165,7 @@ jobs:
           # fresh tag and browsers never keep stale JS.
           BUILDTS=$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)
           BUILDDATE=${BUILDTS:0:8}
-          CACHE_TAG="wtc181-${BUILDTS}-r26"
+          CACHE_TAG="wtc181-${BUILDTS}-r27"
           mkdir -p openwrt/files/etc
           printf '%s\n' "$CACHE_TAG" > openwrt/files/etc/wtc181-buildtag
           printf '%s\n' "$BUILDDATE" > openwrt/files/etc/wtc181-builddate
@@ -189,6 +208,7 @@ jobs:
           # Dual-band "prefer 5G" toggle: CGI + CLI must be executable.
           chmod +x openwrt/files/www/cgi-bin/wtc181-smartwifi 2>/dev/null || true
           chmod +x openwrt/files/usr/bin/wtc181-smartwifi 2>/dev/null || true
+          chmod +x openwrt/files/usr/bin/wtc181-factory-reset 2>/dev/null || true
           for f in files/etc/init.d/wtc181-netled files/usr/bin/wtc181-netled; do
             [ -f "$f" ] || { echo "ERROR: missing $f"; exit 1; }
           done
@@ -232,6 +252,22 @@ jobs:
           DTS=openwrt/target/linux/ramips/dts/mt7621_tplink_wtc181.dts
           sed -i "s/00 0c 43 26 46 78 00 0c 43 26 59 97/$MAC2G_HEX $MAC5G_HEX/" "$DTS"
           grep -q "$MAC2G_HEX" "$DTS" || { echo "ERROR: eeprom MAC patch failed"; exit 1; }
+          # FIX27: LAN (gmac0) MAC address input - patch the DTS node directly
+          # so br-lan inherits the chosen MAC at boot.
+          LAN_MAC='${{ inputs.lan_mac }}'
+          echo "$LAN_MAC" | grep -qE '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$' \
+            || { echo "ERROR: invalid lan_mac '$LAN_MAC' (want XX:XX:XX:XX:XX:XX)"; exit 1; }
+          LAN_HEX=$(echo "$LAN_MAC" | tr -d ':' | sed 's/../& /g;s/ $//' | tr 'A-Z' 'a-z')
+          sed -i "s/mac-address = \[00 0c 43 26 46 79\]/mac-address = [$LAN_HEX]/" "$DTS"
+          grep -q "mac-address = \[${LAN_HEX}\]" "$DTS" \
+            || { echo "ERROR: LAN MAC patch failed (gmac0 mac-address not updated)"; exit 1; }
+          echo "LAN MAC (gmac0) patched to: $LAN_MAC"
+          # FIX27: ship a pristine copy of the factory UCI defaults (AFTER MAC
+          # substitution) so "恢复出厂设置" works on UBIFS rootfs (no /rom).
+          mkdir -p openwrt/files/usr/share/wtc181-factory/etc
+          cp -a openwrt/files/etc/config openwrt/files/usr/share/wtc181-factory/etc/
+          grep -q "__WIFI_MAC" openwrt/files/usr/share/wtc181-factory/etc/config/wireless \
+            && { echo "ERROR: factory defaults still contain MAC placeholders"; exit 1; } || true
           cp config/diffconfig.sysupgrade openwrt/.config
 
       - name: Generate config
@@ -269,6 +305,27 @@ jobs:
             echo "ERROR: missing CONFIG_PACKAGE_luci-proto-ppp after make defconfig"
             exit 1
           fi
+          # FIX27: stable-release feature guard. All features below must come
+          # from the pinned official stable feeds of $RELVER (no SNAPSHOT).
+          for sym in \
+            CONFIG_PACKAGE_luci=y \
+            CONFIG_PACKAGE_luci-theme-argon=y \
+            CONFIG_PACKAGE_luci-proto-ppp=y \
+            CONFIG_PACKAGE_uhttpd=y \
+            CONFIG_PACKAGE_kmod-mt7915e=y \
+            CONFIG_PACKAGE_kmod-mt7915-firmware=y \
+            CONFIG_PACKAGE_kmod-8021q=y \
+            CONFIG_PACKAGE_mtd=y \
+            CONFIG_PACKAGE_ubi-utils=y; do
+            grep -q "^${sym}=y$" .config \
+              || { echo "ERROR: stable release $RELVER lost required feature $sym"; exit 1; }
+          done
+          if ! grep -q '^CONFIG_LUCI_LANG_zh_Hans=y$' .config; then
+            echo "ERROR: Simplified Chinese (zh_Hans) not enabled in stable release $RELVER"
+            grep -iE 'LUCI_LANG|luci-i18n.*zh' .config || true
+            exit 1
+          fi
+          echo "OK: all required features enabled from official stable ImmortalWrt $RELVER"
           # On ImmortalWrt master the luci-i18n-* packages are HIDDEN and are
           # enabled via the LUCI_LANG master switch (po dir renamed zh-cn -> zh_Hans).
           # Check the switch itself, then confirm at least one zh-cn translation
@@ -344,6 +401,8 @@ jobs:
           echo "Verifying custom files in $ROOTFS"
           for f in \
             usr/bin/wtc181-smartwifi \
+            usr/bin/wtc181-factory-reset \
+            usr/share/wtc181-factory/etc/config/system \
             www/cgi-bin/wtc181-smartwifi \
             etc/config/wtc181-smartwifi \
             www/cgi-bin/wtc181-snapshot \
@@ -359,8 +418,8 @@ jobs:
           grep -q 'tplink,wtc181' "$ROOTFS/lib/upgrade/platform.sh" \
             || { echo "ERROR: compiled platform.sh has NO wtc181 upgrade branch - upgrade would be broken"; exit 1; }
           CACHE_TAG_B=$(cat "$ROOTFS/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r26$' \
-            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r26"; exit 1; }
+          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r27$' \
+            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r27"; exit 1; }
           grep -q "$CACHE_TAG_B" "$ROOTFS/www/luci-static/resources/luci.js" \
             || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B - buttons/version may be cached away"; exit 1; }
           grep -q '__wtcSmartRender' "$ROOTFS/www/luci-static/resources/view/network/wireless.js" \
@@ -369,6 +428,10 @@ jobs:
             || { echo "ERROR: compiled wireless.js has no unified wifi settings"; exit 1; }
           grep -q 'setuni)' "$ROOTFS/usr/bin/wtc181-smartwifi" \
             || { echo "ERROR: compiled smartwifi CLI has no setuni support"; exit 1; }
+          grep -q 'psk2' "$ROOTFS/usr/bin/wtc181-smartwifi" \
+            || { echo "ERROR: compiled smartwifi CLI cannot enable unified WPA2 password"; exit 1; }
+          grep -q 'wtc181-factory-reset' "$ROOTFS/www/luci-static/resources/view/system/flash.js" \
+            || { echo "ERROR: compiled flash.js has no factory-reset button"; exit 1; }
           grep -q 'vm.min_free_kbytes=8192' "$ROOTFS/etc/sysctl.conf" \
             || { echo "ERROR: compiled sysctl.conf lacks vm.min_free_kbytes=8192"; exit 1; }
           grep -q "compat_version='1.1'" "$ROOTFS/etc/uci-defaults/98-wtc181-defaults" \
@@ -473,9 +536,9 @@ jobs:
           TAG="wtc181-linux-${KVER}-${RUNDATE}-${GITHUB_RUN_NUMBER}"
           BREED="${{ steps.verify.outputs.breed }}"
           SYSU="${{ steps.verify.outputs.sysupgrade }}"
-          NOTES="WTC181 定制固件 | 内核 Linux ${KVER} | 分支 ${{ env.SRC_BRANCH }} | 编译日期 ${RUNDAY} | breed.bin=Breed刷机/救砖 | sysupgrade.bin=系统内升级保留配置"
+          NOTES="WTC181 定制固件 | ImmortalWrt ${{ env.RELVER }} 正式版 | 内核 Linux ${KVER} | 编译日期 ${RUNDAY} | breed.bin=Breed刷机/救砖 | sysupgrade.bin=系统内升级保留配置"
           gh release create "$TAG" "$BREED" "$SYSU" \
-            --title "WTC181 ImmortalWrt (Linux ${KVER}, ${{ env.SRC_BRANCH }}, ${RUNDAY})" \
+            --title "WTC181 ImmortalWrt ${{ env.RELVER }} 正式版 (Linux ${KVER}, ${RUNDAY})" \
             --notes "$NOTES"
           echo "Published release: $TAG"
 
