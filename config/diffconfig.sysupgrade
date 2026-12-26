@@ -78,6 +78,7 @@ CONFIG_PACKAGE_luci-proto-openvpn=y
 CONFIG_PACKAGE_strongswan-minimal=y
 CONFIG_PACKAGE_luci-app-ipsec-vpnd=y
 # --- VLAN 802.1Q sub-interfaces (user NEEDS VLAN: trunks / router-on-a-stick) ---
-# FIX15: KEPT. Do NOT remove - without this kmod you cannot create eth0.x
-# VLAN sub-interfaces in LuCI /etc/config/network.
-CONFIG_PACKAGE_kmod-8021q=y
+# FIX15/FIX29: KEPT as a built-in kernel feature. ImmortalWrt official stable
+# kernels (6.12 / 6.6) compile CONFIG_VLAN_8021Q=y directly into the kernel,
+# so there is no separate kmod-8021q package; eth0.x VLAN sub-interfaces work
+# out of the box. Do NOT disable CONFIG_VLAN_8021Q in the kernel config.

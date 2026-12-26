@@ -1,16 +1,20 @@
-# WTC181 定制固件（ImmortalWrt）— fix28
+# WTC181 定制固件（ImmortalWrt）— fix29
 
-> fix28 修正（fix27 编译在 Generate config 阶段报错的修复）：
+> fix29 修正（正式版 802.1Q VLAN 校验）：
+> - 官方正式版 `v25.12.2 / v24.10.7` 内核已内置 `CONFIG_VLAN_8021Q=y`，不再提供 `kmod-8021q` 独立包；从功能硬校验与 `diffconfig.sysupgrade` 中移除该包，改为校验对应内核配置里的 `CONFIG_VLAN_8021Q=y`，确保 VLAN / 单臂路由功能仍然具备。
+> - 缓存标记升为 `wtc181-<构建时间戳>-r29`。
+>
+> fix28 修正：
 > - 修复正式版功能校验的 grep 表达式：`$sym` 已含 `=y`，原脚本又拼了一次 `=y$` 导致 `CONFIG_PACKAGE_luci=y` 明明已选中却误报丢失；改为 `grep -qFx "$sym"` 整行精确匹配。
 > - 修复 feeds 数量下限：`v24.10.7` 官方只有 4 个 feeds，原校验写死至少 5 个会误拦第二个正式版选项；改为至少 4 个。
-> - 缓存标记升为 `wtc181-<构建时间戳>-r28`。
+> - 缓存标记升为 `wtc181-<构建时间戳>-r29`。
 >
 > fix27 变更（全部为官方正式版，无 SNAPSHOT / 滚动分支）：
 > 1. **工作流内核选项只保留正式版**：`v25.12.2 (Linux 6.12.103, stable)`（默认，即要求的 6.12.103 正式版）与 `v24.10.7 (Linux 6.6.159, stable LTS)`；移除会重启的 `openwrt-23.05 / Linux 5.15`，也移除 master / openwrt-25.12 / openwrt-24.10 滚动 SNAPSHOT 分支（解决 25.12 SNAPSHOT 的 apk 问题）。feeds 全部锁定官方正式版固定提交，编译前硬校验版本号与 feeds 均非 SNAPSHOT。
 > 2. **工作流新增 LAN MAC 输入**：`lan_mac`（默认 `00:0C:43:26:46:79`），编译期直接替换 DTS 的 gmac0 `mac-address`，LAN 口 MAC 不再固定。
 > 3. **修复双频合一「统一 WiFi 密码」不生效**：出厂为开放 WiFi（`encryption none`），原逻辑把密码丢弃；现在填写统一密码会自动把 2.4G/5G 升级为 WPA2-PSK（`psk2`）并同步密码，密码留空表示不改密码；关闭双频合一仍无损恢复各自原来的名称/加密/密码。
 > 4. **「备份与更新」页新增「恢复出厂设置」**：UBIFS 单卷没有 squashfs `/rom`，原厂 `firstboot` 按钮不会出现；现在编译期内置出厂配置副本，点按钮调用恢复脚本清空 `/etc/config` 并还原出厂默认、重设 compat 1.1 与 TZ 后重启。
-> 5. 缓存标记改为 `wtc181-<构建时间戳>-r28`，概览页版本仍为 `WTC181 ImmortalWrt / LuCI <版本>~<编译日期>`（看日期知新旧，无 vX.Y）。
+> 5. 缓存标记改为 `wtc181-<构建时间戳>-r29`，概览页版本仍为 `WTC181 ImmortalWrt / LuCI <版本>~<编译日期>`（看日期知新旧，无 vX.Y）。
 > 沿用编译后强制校验：定制文件、统一设置与密码、恢复出厂、8192、wtc181 升级分支、compat 1.1、缓存标记、编译日期版本缺任意一项直接编译失败。
 
 ## 适用机型
