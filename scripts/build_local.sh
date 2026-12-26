@@ -40,7 +40,7 @@ cd openwrt
 # a fresh tag.
 BUILDTS=$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)
 BUILDDATE=${BUILDTS:0:8}
-CACHE_TAG="wtc181-${BUILDTS}-r27"
+CACHE_TAG="wtc181-${BUILDTS}-r28"
 LUCI_JS=feeds/luci/modules/luci-base/htdocs/luci-static/resources/luci.js
 [ -f "$LUCI_JS" ] || { echo "ERROR: luci.js source not found for cache-bust"; exit 1; }
 sed -i -E "s/setenv[.]resource_version[[:space:]]*=[[:space:]]*m\[2\];/setenv.resource_version = m[2] ? m[2] + '-$CACHE_TAG' : '$CACHE_TAG';/" "$LUCI_JS"

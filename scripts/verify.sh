@@ -68,7 +68,7 @@ grep -q 'wtc181-factory-reset' "$ROOTFS_LOCAL/www/luci-static/resources/view/sys
 grep -q 'vm.min_free_kbytes=8192' "$ROOTFS_LOCAL/etc/sysctl.conf" \
   || { echo "ERROR: sysctl.conf in compiled rootfs lacks vm.min_free_kbytes=8192"; exit 1; }
 CACHE_TAG_B=$(cat "$ROOTFS_LOCAL/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r27$' \
+echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r28$' \
   || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B')"; exit 1; }
 grep -q "$CACHE_TAG_B" "$ROOTFS_LOCAL/www/luci-static/resources/luci.js" \
   || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B"; exit 1; }
