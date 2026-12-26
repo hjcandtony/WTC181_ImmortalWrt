@@ -39,11 +39,14 @@ ROOTFS_LOCAL=$(find "$ROOT/openwrt/build_dir/target-mipsel_24kc_musl" -maxdepth 
 [ -n "$ROOTFS_LOCAL" ] || { echo "ERROR: cannot locate compiled rootfs dir"; exit 1; }
 for f in \
   usr/bin/wtc181-smartwifi \
+  usr/bin/wtc181-factory-reset \
+  usr/share/wtc181-factory/etc/config/system \
   www/cgi-bin/wtc181-smartwifi \
   etc/config/wtc181-smartwifi \
   www/cgi-bin/wtc181-snapshot \
   usr/bin/wtc181-snapshot \
   www/luci-static/resources/view/network/wireless.js \
+  www/luci-static/resources/view/system/flash.js \
   etc/init.d/wtc181-version \
   etc/wtc181-builddate \
   etc/wtc181-buildtag \
@@ -58,10 +61,14 @@ grep -q 'action=setuni' "$ROOTFS_LOCAL/www/luci-static/resources/view/network/wi
   || { echo "ERROR: wireless.js in compiled rootfs lacks unified wifi settings"; exit 1; }
 grep -q 'setuni)' "$ROOTFS_LOCAL/usr/bin/wtc181-smartwifi" \
   || { echo "ERROR: smartwifi CLI in compiled rootfs lacks setuni support"; exit 1; }
+grep -q 'psk2' "$ROOTFS_LOCAL/usr/bin/wtc181-smartwifi" \
+  || { echo "ERROR: smartwifi CLI cannot enable unified WPA2 password"; exit 1; }
+grep -q 'wtc181-factory-reset' "$ROOTFS_LOCAL/www/luci-static/resources/view/system/flash.js" \
+  || { echo "ERROR: compiled flash.js has no factory-reset button"; exit 1; }
 grep -q 'vm.min_free_kbytes=8192' "$ROOTFS_LOCAL/etc/sysctl.conf" \
   || { echo "ERROR: sysctl.conf in compiled rootfs lacks vm.min_free_kbytes=8192"; exit 1; }
 CACHE_TAG_B=$(cat "$ROOTFS_LOCAL/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r26$' \
+echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r27$' \
   || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B')"; exit 1; }
 grep -q "$CACHE_TAG_B" "$ROOTFS_LOCAL/www/luci-static/resources/luci.js" \
   || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B"; exit 1; }

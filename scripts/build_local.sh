@@ -3,7 +3,7 @@
 # Run from any directory on Ubuntu 22.04/24.04 or WSL2.
 #
 # Usage:
-#   ./scripts/build_local.sh [branch] [wifi_mac_2g] [wifi_mac_5g]
+#   ./scripts/build_local.sh [branch] [wifi_mac_2g] [wifi_mac_5g] [lan_mac]
 #   MODE=rescue ./scripts/build_local.sh [branch] [wifi_mac_2g] [wifi_mac_5g]
 #
 # MODE defaults to sysupgrade (the production firmware). Set MODE=rescue
@@ -11,9 +11,10 @@
 set -euo pipefail
 
 MODE="${MODE:-sysupgrade}"
-BRANCH="${1:-master}"
+BRANCH="${1:-v25.12.2}"
 MAC2G="${2:-00:0C:43:26:46:78}"
 MAC5G="${3:-00:0C:43:26:59:97}"
+MACLAN="${4:-00:0C:43:26:46:79}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 case "$MODE" in
@@ -39,7 +40,7 @@ cd openwrt
 # a fresh tag.
 BUILDTS=$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)
 BUILDDATE=${BUILDTS:0:8}
-CACHE_TAG="wtc181-${BUILDTS}-r26"
+CACHE_TAG="wtc181-${BUILDTS}-r27"
 LUCI_JS=feeds/luci/modules/luci-base/htdocs/luci-static/resources/luci.js
 [ -f "$LUCI_JS" ] || { echo "ERROR: luci.js source not found for cache-bust"; exit 1; }
 sed -i -E "s/setenv[.]resource_version[[:space:]]*=[[:space:]]*m\[2\];/setenv.resource_version = m[2] ? m[2] + '-$CACHE_TAG' : '$CACHE_TAG';/" "$LUCI_JS"
@@ -105,6 +106,7 @@ chmod +x files/usr/bin/wtc181-snapshot 2>/dev/null || true
 # Dual-band "prefer 5G" toggle: CGI + CLI must be executable.
 chmod +x files/www/cgi-bin/wtc181-smartwifi 2>/dev/null || true
 chmod +x files/usr/bin/wtc181-smartwifi 2>/dev/null || true
+chmod +x files/usr/bin/wtc181-factory-reset 2>/dev/null || true
 sed -i "s/__WIFI_MAC_2G__/$MAC2G/" files/etc/config/wireless
 sed -i "s/__WIFI_MAC_5G__/$MAC5G/" files/etc/config/wireless
 # WiFi 6 guard (BUILD-TIME ONLY): refuse to build if defaults are not HE.
@@ -137,6 +139,16 @@ MAC5G_HEX=$(echo "$MAC5G" | tr ':' ' ' | tr 'A-Z' 'a-z')
 DTS=target/linux/ramips/dts/mt7621_tplink_wtc181.dts
 sed -i "s/00 0c 43 26 46 78 00 0c 43 26 59 97/$MAC2G_HEX $MAC5G_HEX/" "$DTS"
 grep -q "$MAC2G_HEX" "$DTS" || { echo "ERROR: eeprom MAC patch failed"; exit 1; }
+# FIX27: LAN (gmac0) MAC address from workflow / 4th argument.
+echo "$MACLAN" | grep -qE '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$' \
+  || { echo "ERROR: invalid lan_mac '$MACLAN' (want XX:XX:XX:XX:XX:XX)"; exit 1; }
+LAN_HEX=$(echo "$MACLAN" | tr -d ':' | sed 's/../& /g;s/ $//' | tr 'A-Z' 'a-z')
+sed -i "s/mac-address = \[00 0c 43 26 46 79\]/mac-address = [$LAN_HEX]/" "$DTS"
+grep -q "mac-address = \[${LAN_HEX}\]" "$DTS" \
+  || { echo "ERROR: LAN MAC patch failed (gmac0 mac-address not updated)"; exit 1; }
+# FIX27: pristine factory config copy (after MAC substitution) for factory reset.
+mkdir -p files/usr/share/wtc181-factory/etc
+cp -a files/etc/config files/usr/share/wtc181-factory/etc/
 cp "$ROOT/config/$CFG" .config
 
 make defconfig

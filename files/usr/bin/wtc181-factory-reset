@@ -1,0 +1,35 @@
+#!/bin/sh
+# FIX27: restore factory defaults on UBIFS single-volume rootfs.
+# OpenWrt's `firstboot -r` relies on a squashfs /rom plus a jffs2 overlay,
+# which this UBI/UBIFS image does not have - that is why the stock "Perform
+# reset" button never appeared in LuCI. A pristine copy of the factory
+# /etc/config is baked into /usr/share/wtc181-factory/etc/config at build
+# time (AFTER workflow MAC substitution), so this works on UBIFS.
+set -e
+FACTORY=/usr/share/wtc181-factory/etc/config
+[ "${1:-}" = "-y" ] || { echo "usage: $0 -y"; exit 1; }
+[ -d "$FACTORY" ] || { echo "ERROR: factory defaults missing"; exit 1; }
+
+/etc/init.d/network stop >/dev/null 2>&1 || true
+rm -f /etc/config/*
+cp -a "$FACTORY/." /etc/config/
+
+# uci-defaults scripts self-delete on first boot, so re-apply the essential
+# runtime invariants they normally set after a factory reset.
+uci set system.@system[0].compat_version='1.1'
+uci commit system
+printf 'CST-8\n' > /etc/TZ
+if [ -x /etc/init.d/wtc181-version ]; then
+	/etc/init.d/wtc181-version enable >/dev/null 2>&1 || true
+	/etc/init.d/wtc181-version boot >/dev/null 2>&1 || true
+fi
+for svc in ubihealthd; do
+	if [ -x "/etc/init.d/$svc" ]; then
+		"/etc/init.d/$svc" disable >/dev/null 2>&1 || true
+		"/etc/init.d/$svc" stop >/dev/null 2>&1 || true
+	fi
+done
+
+sync
+echo "Factory defaults restored, rebooting..."
+reboot -f

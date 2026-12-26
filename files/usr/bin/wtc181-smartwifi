@@ -30,18 +30,49 @@ apply_wifi(){
   wifi reload >/dev/null 2>&1 || wifi up >/dev/null 2>&1
 }
 
+# Pick the encryption mode + key to unify across both bands.
+# Prefer the band that is already password-protected; if both are open
+# (encryption 'none', the factory default), keep 'none' unless a new key
+# is explicitly supplied (setuni then upgrades both bands to WPA2-PSK).
+pick_unified_enc(){
+  local e2="$1" k2="$2" e5="$3" k5="$4"
+  if [ -n "$e2" ] && [ "$e2" != "none" ]; then
+    echo "$e2|$k2"
+  elif [ -n "$e5" ] && [ "$e5" != "none" ]; then
+    echo "$e5|$k5"
+  else
+    echo "none|"
+  fi
+}
+
+set_band_auth(){
+  local iface="$1" enc="$2" key="$3"
+  if [ -z "$enc" ] || [ "$enc" = "none" ]; then
+    uci set "wireless.$iface.encryption=none"
+    uci -q delete "wireless.$iface.key"
+  else
+    uci set "wireless.$iface.encryption=$enc"
+    if [ -n "$key" ]; then
+      uci set "wireless.$iface.key=$key"
+    else
+      uci -q delete "wireless.$iface.key"
+    fi
+  fi
+}
+
 status(){
-  local en i2 i5 s2 s5 same
+  local en i2 i5 s2 s5 same e2
   en=$(uci_get "$CFG.general.enabled"); [ -n "$en" ] || en=0
   i2=$(iface_for_band 2g); i5=$(iface_for_band 5g)
   s2=$(uci_get "wireless.$i2.ssid"); s5=$(uci_get "wireless.$i5.ssid")
+  e2=$(uci_get "wireless.$i2.encryption"); [ -n "$e2" ] || e2=none
   if [ "$s2" = "$s5" ] && [ "$en" = "1" ]; then same=1; else same=0; fi
-  printf '{"enabled":%s,"synced":%s,"ssid2g":"%s","ssid5g":"%s"}' \
-    "$en" "$same" "$(esc "$s2")" "$(esc "$s5")"
+  printf '{"enabled":%s,"synced":%s,"ssid2g":"%s","ssid5g":"%s","encryption":"%s"}' \
+    "$en" "$same" "$(esc "$s2")" "$(esc "$s5")" "$(esc "$e2")"
 }
 
 on(){
-  local i2 i5 s2 s5 k2 k5 e2 e5 name
+  local i2 i5 s2 s5 k2 k5 e2 e5 name pair enc key
   if [ "$(uci_get "$CFG.general.enabled")" = "1" ]; then
     echo "already on"
     return 0
@@ -71,14 +102,12 @@ on(){
   [ -n "$name" ] || name="$s2"
   uci set "wireless.$i2.ssid=$name"
   uci set "wireless.$i5.ssid=$name"
-  # Both bands must share the same password so clients can roam seamlessly.
-  if [ "$e2" = "none" ]; then
-    uci set "wireless.$i5.encryption=none"
-    uci -q delete "wireless.$i5.key"
-  else
-    [ -n "$e2" ] && uci set "wireless.$i5.encryption=$e2"
-    uci set "wireless.$i5.key=$k2"
-  fi
+  # FIX27: unify encryption AND password too. Previously a password-protected
+  # band paired with an open band got downgraded to 'none', losing the key.
+  pair=$(pick_unified_enc "$e2" "$k2" "$e5" "$k5")
+  enc=${pair%%|*}; key=${pair#*|}
+  set_band_auth "$i2" "$enc" "$key"
+  set_band_auth "$i5" "$enc" "$key"
   uci set "$CFG.general.unified_ssid=$name"
   uci set "$CFG.general.enabled=1"
   uci commit "$CFG"
@@ -88,7 +117,7 @@ on(){
 
 setuni(){
   local ssid="$1" key="$2"
-  local i2 i5 e2
+  local i2 i5 e2 e5 enc
   if [ "$(uci_get "$CFG.general.enabled")" != "1" ]; then
     echo "enable unified wifi first"
     return 1
@@ -98,22 +127,30 @@ setuni(){
   if printf '%s' "$ssid$key" | LC_ALL=C grep -q '[[:cntrl:]]'; then
     echo "invalid control character"; return 1
   fi
-  i2=$(iface_for_band 2g); i5=$(iface_for_band 5g)
-  e2=$(uci_get "wireless.$i2.encryption")
-  if [ -n "$key" ] && [ "$e2" != "none" ]; then
+  if [ -n "$key" ]; then
     [ "${#key}" -ge 8 ] || { echo "password too short (min 8 characters)"; return 1; }
     [ "${#key}" -le 63 ] || { echo "password too long (max 63 characters)"; return 1; }
   fi
+  i2=$(iface_for_band 2g); i5=$(iface_for_band 5g)
+  e2=$(uci_get "wireless.$i2.encryption")
+  e5=$(uci_get "wireless.$i5.encryption")
   uci set "wireless.$i2.ssid=$ssid"
   uci set "wireless.$i5.ssid=$ssid"
   if [ -n "$key" ]; then
-    if [ "$e2" = "none" ]; then
-      uci -q delete "wireless.$i2.key"
-      uci -q delete "wireless.$i5.key"
+    # FIX27: factory default is encryption 'none' (OPEN WiFi), so previously
+    # setuni deleted the key and the unified password NEVER took effect.
+    # If a password is supplied while both bands are open, upgrade both to
+    # WPA2-PSK (psk2); if already encrypted, keep the current mode and set key.
+    if [ -n "$e2" ] && [ "$e2" != "none" ]; then
+      enc="$e2"
+    elif [ -n "$e5" ] && [ "$e5" != "none" ]; then
+      enc="$e5"
     else
-      uci set "wireless.$i2.key=$key"
-      uci set "wireless.$i5.key=$key"
+      enc=psk2
     fi
+    set_band_auth "$i2" "$enc" "$key"
+    set_band_auth "$i5" "$enc" "$key"
+    uci set "$CFG.general.unified_key=$key"
   fi
   uci set "$CFG.general.unified_ssid=$ssid"
   uci commit "$CFG"
@@ -138,18 +175,9 @@ off(){
   [ -n "$s5" ] || s5="WTC181-5G"
   uci set "wireless.$i2.ssid=$s2"
   uci set "wireless.$i5.ssid=$s5"
-  [ -n "$e2" ] && uci set "wireless.$i2.encryption=$e2"
-  [ -n "$e5" ] && uci set "wireless.$i5.encryption=$e5"
-  if [ "$e2" = "none" ]; then
-    uci -q delete "wireless.$i2.key"
-  elif [ -n "$k2" ]; then
-    uci set "wireless.$i2.key=$k2"
-  fi
-  if [ "$e5" = "none" ]; then
-    uci -q delete "wireless.$i5.key"
-  elif [ -n "$k5" ]; then
-    uci set "wireless.$i5.key=$k5"
-  fi
+  set_band_auth "$i2" "$e2" "$k2"
+  set_band_auth "$i5" "$e5" "$k5"
+  uci -q delete "$CFG.general.unified_key"
   uci set "$CFG.general.enabled=0"
   uci commit "$CFG"
   apply_wifi

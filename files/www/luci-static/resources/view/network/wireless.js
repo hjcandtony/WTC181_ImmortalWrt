@@ -13,8 +13,8 @@
 
   var uni=E('div',{'style':'display:none;margin-top:12px;padding:10px;border:1px solid #ccc;border-radius:4px;'});
   var ssidIn=E('input',{'type':'text','class':'cbi-input-text','maxlength':'32','style':'width:240px;'});
-  var keyIn=E('input',{'type':'password','class':'cbi-input-text','placeholder':_('留空表示不修改密码'),'style':'width:240px;'});
-  uni.appendChild(E('p',{},_('双频合一已开启：在这里一次修改名称或密码，2.4G 与 5G 会同时生效；关闭后恢复各自原来的名称与密码。')));
+  var keyIn=E('input',{'type':'password','class':'cbi-input-text','placeholder':_('留空不改密码；填写将启用 WPA2 并统一密码'),'style':'width:240px;'});
+  uni.appendChild(E('p',{},_('双频合一已开启：在这里一次修改名称或密码，2.4G 与 5G 会同时生效；原来无密码时填写密码会自动启用 WPA2 加密；关闭后恢复各自原来的名称与密码。')));
   uni.appendChild(E('div',{'style':'margin:6px 0;'},[E('span',{'style':'display:inline-block;width:120px;'},_('统一 WiFi 名称：')),ssidIn]));
   uni.appendChild(E('div',{'style':'margin:6px 0;'},[E('span',{'style':'display:inline-block;width:120px;'},_('统一 WiFi 密码：')),keyIn]));
   var save=E('button',{'class':'cbi-button cbi-button-action','style':'margin-top:6px;'},_('保存统一名称 / 密码'));
@@ -28,7 +28,7 @@
 
   return req('status').then(function(st){
     st=st||{};on=st.enabled==1;
-    dom.content(info,_('当前：%s ｜ 2.4G SSID：%s ｜ 5G SSID：%s').format(on?_('已开启（两个频段同一名称与密码，设备通常优先连 5G）'):_('已关闭（两个独立 WiFi，可分别设置名称与密码）'),st.ssid2g||'-',st.ssid5g||'-'));
+    dom.content(info,_('当前：%s ｜ 2.4G SSID：%s ｜ 5G SSID：%s ｜ 加密：%s').format(on?_('已开启（两个频段同一名称与密码，设备通常优先连 5G）'):_('已关闭（两个独立 WiFi，可分别设置名称与密码）'),st.ssid2g||'-',st.ssid5g||'-',st.encryption||'none'));
     btn.className='cbi-button '+(on?'cbi-button-negative':'cbi-button-action important');
     btn.textContent=on?_('关闭双频合一（恢复独立 WiFi）'):_('开启双频合一（优先 5G）');
     uni.style.display=on?'block':'none';

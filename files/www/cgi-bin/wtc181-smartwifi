@@ -9,9 +9,11 @@ esc(){
 }
 
 # Full percent-decoding so Chinese SSIDs and special password characters
-# (& + = % / quotes, spaces) survive the URL round-trip intact.
+# (& + = % / quotes, spaces, backslashes) survive the URL round-trip intact.
+# FIX27: escape literal backslashes first, otherwise printf '%b' would treat a
+# password containing e.g. \n or \x41 as an escape sequence and corrupt it.
 urldecode(){
-  printf '%b' "$(printf '%s' "$1" | sed -e 's/+/ /g' -e 's/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"
+  printf '%b' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/+/ /g' -e 's/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"
 }
 
 q="${QUERY_STRING:-}"
