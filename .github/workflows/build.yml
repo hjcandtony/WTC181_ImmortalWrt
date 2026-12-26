@@ -165,7 +165,7 @@ jobs:
           # fresh tag and browsers never keep stale JS.
           BUILDTS=$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)
           BUILDDATE=${BUILDTS:0:8}
-          CACHE_TAG="wtc181-${BUILDTS}-r28"
+          CACHE_TAG="wtc181-${BUILDTS}-r29"
           mkdir -p openwrt/files/etc
           printf '%s\n' "$CACHE_TAG" > openwrt/files/etc/wtc181-buildtag
           printf '%s\n' "$BUILDDATE" > openwrt/files/etc/wtc181-builddate
@@ -314,7 +314,6 @@ jobs:
             CONFIG_PACKAGE_uhttpd=y \
             CONFIG_PACKAGE_kmod-mt7915e=y \
             CONFIG_PACKAGE_kmod-mt7915-firmware=y \
-            CONFIG_PACKAGE_kmod-8021q=y \
             CONFIG_PACKAGE_mtd=y \
             CONFIG_PACKAGE_ubi-utils=y; do
             # FIX28: $sym already includes "=y" - use exact whole-line match.
@@ -326,7 +325,14 @@ jobs:
             grep -iE 'LUCI_LANG|luci-i18n.*zh' .config || true
             exit 1
           fi
+          # FIX29: official stable kernels build 802.1Q VLAN directly into
+          # the kernel (CONFIG_VLAN_8021Q=y), so there is NO kmod-8021q
+          # package. Verify the built-in VLAN support instead.
+          KCFG="target/linux/generic/config-${KVER%.*}"
+          grep -q '^CONFIG_VLAN_8021Q=y$' "$KCFG" \
+            || { echo "ERROR: VLAN 802.1Q not built into kernel $KVER ($KCFG)"; exit 1; }
           echo "OK: all required features enabled from official stable ImmortalWrt $RELVER"
+          echo "OK: VLAN 802.1Q built into kernel $KVER (no kmod needed)"
           # On ImmortalWrt master the luci-i18n-* packages are HIDDEN and are
           # enabled via the LUCI_LANG master switch (po dir renamed zh-cn -> zh_Hans).
           # Check the switch itself, then confirm at least one zh-cn translation
@@ -361,7 +367,7 @@ jobs:
           # ImmortalWrt snapshots, so do NOT hard-fail here (that exact mistake
           # broke the zh-cn build). Just report what defconfig actually kept.
           echo "--- VPN / VLAN packages selected (informational) ---"
-          grep -E '^CONFIG_PACKAGE_(kmod-wireguard|wireguard-tools|luci-proto-wireguard|kmod-tun|openvpn-openssl|luci-proto-openvpn|strongswan-minimal|luci-app-ipsec-vpnd|kmod-8021q)=y$' .config || true
+          grep -E '^CONFIG_PACKAGE_(kmod-wireguard|wireguard-tools|luci-proto-wireguard|kmod-tun|openvpn-openssl|luci-proto-openvpn|strongswan-minimal|luci-app-ipsec-vpnd)=y$' .config || true
           echo "--- resources at build start ---"
           df -h .
           free -h
@@ -419,8 +425,8 @@ jobs:
           grep -q 'tplink,wtc181' "$ROOTFS/lib/upgrade/platform.sh" \
             || { echo "ERROR: compiled platform.sh has NO wtc181 upgrade branch - upgrade would be broken"; exit 1; }
           CACHE_TAG_B=$(cat "$ROOTFS/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r28$' \
-            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r28"; exit 1; }
+          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r29$' \
+            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r29"; exit 1; }
           grep -q "$CACHE_TAG_B" "$ROOTFS/www/luci-static/resources/luci.js" \
             || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B - buttons/version may be cached away"; exit 1; }
           grep -q '__wtcSmartRender' "$ROOTFS/www/luci-static/resources/view/network/wireless.js" \
