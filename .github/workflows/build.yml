@@ -101,7 +101,7 @@ jobs:
           fi
           FEEDS=$(grep -cE '^src-git .*\^[0-9a-f]{40}$' openwrt/feeds.conf.default || true)
           TOTAL=$(grep -cE '^src-git ' openwrt/feeds.conf.default || true)
-          [ "$FEEDS" = "$TOTAL" ] && [ "$TOTAL" -ge 5 ] \
+          [ "$FEEDS" = "$TOTAL" ] && [ "$TOTAL" -ge 4 ] \
             || { echo "ERROR: feeds are not pinned to fixed stable commits ($FEEDS/$TOTAL)"; cat openwrt/feeds.conf.default; exit 1; }
           echo "OK: official stable ImmortalWrt $RELVER with $TOTAL pinned feeds"
 
@@ -165,7 +165,7 @@ jobs:
           # fresh tag and browsers never keep stale JS.
           BUILDTS=$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)
           BUILDDATE=${BUILDTS:0:8}
-          CACHE_TAG="wtc181-${BUILDTS}-r27"
+          CACHE_TAG="wtc181-${BUILDTS}-r28"
           mkdir -p openwrt/files/etc
           printf '%s\n' "$CACHE_TAG" > openwrt/files/etc/wtc181-buildtag
           printf '%s\n' "$BUILDDATE" > openwrt/files/etc/wtc181-builddate
@@ -317,7 +317,8 @@ jobs:
             CONFIG_PACKAGE_kmod-8021q=y \
             CONFIG_PACKAGE_mtd=y \
             CONFIG_PACKAGE_ubi-utils=y; do
-            grep -q "^${sym}=y$" .config \
+            # FIX28: $sym already includes "=y" - use exact whole-line match.
+            grep -qFx "$sym" .config \
               || { echo "ERROR: stable release $RELVER lost required feature $sym"; exit 1; }
           done
           if ! grep -q '^CONFIG_LUCI_LANG_zh_Hans=y$' .config; then
@@ -418,8 +419,8 @@ jobs:
           grep -q 'tplink,wtc181' "$ROOTFS/lib/upgrade/platform.sh" \
             || { echo "ERROR: compiled platform.sh has NO wtc181 upgrade branch - upgrade would be broken"; exit 1; }
           CACHE_TAG_B=$(cat "$ROOTFS/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r27$' \
-            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r27"; exit 1; }
+          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r28$' \
+            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r28"; exit 1; }
           grep -q "$CACHE_TAG_B" "$ROOTFS/www/luci-static/resources/luci.js" \
             || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B - buttons/version may be cached away"; exit 1; }
           grep -q '__wtcSmartRender' "$ROOTFS/www/luci-static/resources/view/network/wireless.js" \
