@@ -1,5 +1,10 @@
-# WTC181 定制固件（ImmortalWrt）— fix32
+# WTC181 定制固件（ImmortalWrt）— fix33
 
+> fix33 新增（固件文件名与系统版本号区分 Breed 布局）：
+> - 编译产物文件名带布局后缀：小米r3g → `...-breed-r3g.bin` / `...-sysupgrade-r3g.bin`；wtc181魔改 → `...-breed-wtc181mod.bin` / `...-sysupgrade-wtc181mod.bin`。Artifact 名与 Release Tag 同步带后缀。
+> - 系统版本号也带布局名称：Web「系统 → 概览」显示 `WTC181 ImmortalWrt / LuCI <版本>~<编译日期>-小米r3g` 或 `~<编译日期>-wtc181魔改`；`/etc/openwrt_release` 的 `DISTRIB_DESCRIPTION` / `DISTRIB_RELEASE`、登录横幅与 `/etc/wtc181-breed` 同步区分；缓存标记升为 `wtc181-<构建时间戳>-r33-<r3g|wtc181mod>`。
+> - 编译后校验文件名、缓存标记、布局文件与概览版本均一致。
+>
 > fix32 新增（工作流可选 Breed 布局）：
 > - 工作流 `workflow_dispatch` 新增下拉 `breed_layout`，两个选项：**小米r3g**（默认）与 **wtc181魔改**。
 >   - `小米r3g`：对应 `breed-mt7621-r3g.bin`，固件从 `0x200000` 引导，静态分区 `kernel@0x200000(4M)` + `ubi@0x600000`。
@@ -63,7 +68,7 @@
 - 编译失败会自动上传构建日志到 Artifacts，便于定位。
 
 ## 查看 / 修改固件版本
-- 进 Web「系统 → 概览」，「Firmware Version」一栏显示 `WTC181 ImmortalWrt / LuCI <版本>~<编译日期>`，末尾 8 位日期（如 `20261226`）就是版本标识，日期越新固件越新。
+- 进 Web「系统 → 概览」，「Firmware Version」一栏显示 `WTC181 ImmortalWrt / LuCI <版本>~<编译日期>-<Breed布局>`，例如 `~20261227-小米r3g` 或 `~20261227-wtc181魔改`；日期越新固件越新，末尾布局表明该固件适配哪个 Breed，两种布局不能交叉刷。
 - 无需手工维护版本号：重新编译时会自动写入 `/etc/wtc181-builddate`（构建期生成），缓存标记也会随构建时间戳自动变化，系统内升级保留配置后浏览器会自动刷新显示新版本。
 
 ## 首次使用

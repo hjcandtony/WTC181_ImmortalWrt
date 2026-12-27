@@ -1,30 +1,38 @@
 #!/bin/sh /etc/rc.common
-# FIX22/FIX26: publish our firmware identification into /etc/openwrt_release so
-# anything reading it (ubus system board, login banner) shows
-# "WTC181 ImmortalWrt <YYYYMMDD>" - the build date IS the version, there is no
-# vX.Y number any more. Runs on EVERY boot (not a one-shot uci-default), so an
-# in-system upgrade that keeps config immediately reflects the new image.
-# Source of truth: /etc/wtc181-builddate, stamped into the image at build time.
+# FIX22/FIX26/FIX33: publish our firmware identification into
+# /etc/openwrt_release so anything reading it (ubus system board, login banner)
+# shows "WTC181 ImmortalWrt <YYYYMMDD>-<Breed layout>" - the build date plus
+# Breed layout IS the version, there is no vX.Y number any more. Runs on EVERY
+# boot (not a one-shot uci-default), so an in-system upgrade that keeps config
+# immediately reflects the new image.
+# Sources of truth: /etc/wtc181-builddate and /etc/wtc181-breed, stamped into
+# the image at build time.
 START=95
 USE_PROCD=0
 
 VFILE=/etc/wtc181-builddate
+BFILE=/etc/wtc181-breed
 RELEASE=/etc/openwrt_release
 
 start() {
-	local ver desc rev
+	local ver breed fullver desc rev
 	ver=$(cat "$VFILE" 2>/dev/null | tr -d ' \r\n')
 	case "$ver" in
 		[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
 		*) ver=$(date +%Y%m%d) ;;
 	esac
+	breed=$(cat "$BFILE" 2>/dev/null | tr -d ' \r\n')
+	case "$breed" in
+		小米r3g|wtc181魔改) fullver="${ver}-${breed}" ;;
+		*) fullver="$ver" ;;
+	esac
 
 	# Keep the upstream revision in the description for traceability.
 	rev=$(sed -n "s/^DISTRIB_REVISION='\(.*\)'/\1/p" "$RELEASE" 2>/dev/null)
 	if [ -n "$rev" ]; then
-		desc="WTC181 ImmortalWrt $ver ($rev)"
+		desc="WTC181 ImmortalWrt $fullver ($rev)"
 	else
-		desc="WTC181 ImmortalWrt $ver"
+		desc="WTC181 ImmortalWrt $fullver"
 	fi
 
 	# Replace DISTRIB_DESCRIPTION once (idempotent across reboots).
@@ -34,8 +42,8 @@ start() {
 		else
 			printf "DISTRIB_DESCRIPTION='%s'\n" "$desc" >> "$RELEASE"
 		fi
-		# Also expose the build date in DISTRIB_RELEASE for clarity.
-		sed -i "s|^DISTRIB_RELEASE=.*|DISTRIB_RELEASE='$ver'|" "$RELEASE"
+		# Also expose the build date + Breed layout in DISTRIB_RELEASE.
+		sed -i "s|^DISTRIB_RELEASE=.*|DISTRIB_RELEASE='$fullver'|" "$RELEASE"
 
 		# rpcd caches /etc/openwrt_release; restart it so `ubus system board`
 		# (what the LuCI overview reads) picks up the new value immediately.

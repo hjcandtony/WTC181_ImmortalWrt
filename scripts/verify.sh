@@ -80,7 +80,7 @@ find "$ROOTFS_LOCAL/lib/modules" -name 'zram.ko' -print -quit | grep -q . \
 find "$ROOTFS_LOCAL/lib/modules" -name 'nft_tproxy.ko' -print -quit | grep -q . \
   || { echo "ERROR: compiled rootfs lacks nft_tproxy.ko (PassWall dependency)"; exit 1; }
 CACHE_TAG_B=$(cat "$ROOTFS_LOCAL/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r32$' \
+echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r33-(r3g|wtc181mod)$' \
   || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B')"; exit 1; }
 grep -q "$CACHE_TAG_B" "$ROOTFS_LOCAL/www/luci-static/resources/luci.js" \
   || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B"; exit 1; }
