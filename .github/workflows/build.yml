@@ -165,7 +165,7 @@ jobs:
           # fresh tag and browsers never keep stale JS.
           BUILDTS=$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)
           BUILDDATE=${BUILDTS:0:8}
-          CACHE_TAG="wtc181-${BUILDTS}-r30"
+          CACHE_TAG="wtc181-${BUILDTS}-r31"
           mkdir -p openwrt/files/etc
           printf '%s\n' "$CACHE_TAG" > openwrt/files/etc/wtc181-buildtag
           printf '%s\n' "$BUILDDATE" > openwrt/files/etc/wtc181-builddate
@@ -318,8 +318,6 @@ jobs:
             CONFIG_PACKAGE_ubi-utils=y \
             CONFIG_PACKAGE_kmod-zram=y \
             CONFIG_PACKAGE_zram-swap=y \
-            CONFIG_BUSYBOX_CONFIG_FEATURE_SWAPON_DISCARD=y \
-            CONFIG_BUSYBOX_CONFIG_FEATURE_SWAPON_PRI=y \
             CONFIG_PACKAGE_luci-app-passwall=y \
             CONFIG_PACKAGE_ip-full=y \
             CONFIG_PACKAGE_kmod-nft-socket=y \
@@ -327,6 +325,21 @@ jobs:
             # FIX28: $sym already includes "=y" - use exact whole-line match.
             grep -qFx "$sym" .config \
               || { echo "ERROR: stable release $RELVER lost required feature $sym"; exit 1; }
+          done
+          # FIX31: busybox mkswap/swapon -d/-p/swapoff come from upstream
+          # Config-defaults.in (BUSYBOX_CUSTOM is n, so CONFIG_BUSYBOX_CONFIG_*
+          # never appears in .config). Check the real upstream defaults instead.
+          BBDEF="package/utils/busybox/Config-defaults.in"
+          for sym in \
+            BUSYBOX_DEFAULT_MKSWAP=y \
+            BUSYBOX_DEFAULT_SWAPON=y \
+            BUSYBOX_DEFAULT_SWAPOFF=y \
+            BUSYBOX_DEFAULT_FEATURE_SWAPON_DISCARD=y \
+            BUSYBOX_DEFAULT_FEATURE_SWAPON_PRI=y; do
+            awk -v n="${sym%=y}" \
+              '$1=="config" && $2==n {inblk=1} inblk && /default y/ {ok=1; exit} $1=="config" && $2!=n {inblk=0} END {exit !ok}' \
+              "$BBDEF" \
+              || { echo "ERROR: stable release $RELVER lost busybox default $sym"; exit 1; }
           done
           if ! grep -q '^CONFIG_LUCI_LANG_zh_Hans=y$' .config; then
             echo "ERROR: Simplified Chinese (zh_Hans) not enabled in stable release $RELVER"
@@ -433,8 +446,8 @@ jobs:
           grep -q 'tplink,wtc181' "$ROOTFS/lib/upgrade/platform.sh" \
             || { echo "ERROR: compiled platform.sh has NO wtc181 upgrade branch - upgrade would be broken"; exit 1; }
           CACHE_TAG_B=$(cat "$ROOTFS/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r30$' \
-            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r30"; exit 1; }
+          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r31$' \
+            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r31"; exit 1; }
           grep -q "$CACHE_TAG_B" "$ROOTFS/www/luci-static/resources/luci.js" \
             || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B - buttons/version may be cached away"; exit 1; }
           grep -q '__wtcSmartRender' "$ROOTFS/www/luci-static/resources/view/network/wireless.js" \
