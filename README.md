@@ -1,5 +1,12 @@
-# WTC181 定制固件（ImmortalWrt）— fix31
+# WTC181 定制固件（ImmortalWrt）— fix32
 
+> fix32 新增（工作流可选 Breed 布局）：
+> - 工作流 `workflow_dispatch` 新增下拉 `breed_layout`，两个选项：**小米r3g**（默认）与 **wtc181魔改**。
+>   - `小米r3g`：对应 `breed-mt7621-r3g.bin`，固件从 `0x200000` 引导，静态分区 `kernel@0x200000(4M)` + `ubi@0x600000`。
+>   - `wtc181魔改`：对应 WTC181 魔改 Breed（Web 中选 `WTC181 OpenWrt (4M)`），固件从 `0x580000` 引导，静态分区 `kernel@0x580000(4M)` + `ubi@0x980000`。
+> - 两种布局编出的 `breed.bin` 均为 `[uImage 4M][UBI]` 结构，`bootargs` 与 `platform.sh` 按分区名定位，系统内 `sysupgrade.bin` 升级照常保留配置；**两种布局的固件不能交叉刷**，换 Breed 需用对应选项重新编译。
+> - 缓存标记升为 `wtc181-<构建时间戳>-r32`，编译前/后校验 DTS 分区地址与所选布局一致，Release 标题/说明标注布局名称。
+>
 > fix31 修正（zram 的 busybox 配置校验）：
 > - 移除 `diffconfig.sysupgrade` 中 5 行无效的 `CONFIG_BUSYBOX_CONFIG_*`（未开启 `BUSYBOX_CUSTOM` 时这些符号不会进入 `.config`，会触发 Generate config 阶段误报丢失）；改为校验上游 `Config-defaults.in` 中默认已开启的 `MKSWAP / SWAPON / SWAPOFF / FEATURE_SWAPON_DISCARD / FEATURE_SWAPON_PRI`。zram 功能与默认值不变。
 > - 缓存标记升为 `wtc181-<构建时间戳>-r31`。
@@ -51,7 +58,7 @@
 3. 两个固件通道不同，勿混用：Breed 只刷 breed.bin，系统内只刷 sysupgrade.bin。
 
 ## GitHub 编译（工作流）
-- 仓库 Actions → 运行 `Build WTC181 ImmortalWrt` → 下拉选择正式版：`v25.12.2 (Linux 6.12.103, stable)` 或 `v24.10.7 (Linux 6.6.159, stable LTS)`；填好 LAN MAC、2.4G/5G MAC 后运行。
+- 仓库 Actions → 运行 `Build WTC181 ImmortalWrt` → 下拉选择正式版：`v25.12.2 (Linux 6.12.103, stable)` 或 `v24.10.7 (Linux 6.6.159, stable LTS)`；`breed_layout` 按实际 Breed 选 **小米r3g**（默认）或 **wtc181魔改**；填好 LAN MAC、2.4G/5G MAC 后运行。
 - 编译成功会自动建一个 Release（标题含正式版号、内核、编译日期），在仓库右侧 **Releases** 页面可下载 `breed.bin` 与 `sysupgrade.bin`；Actions 的 Artifacts 也同时保留。
 - 编译失败会自动上传构建日志到 Artifacts，便于定位。
 
