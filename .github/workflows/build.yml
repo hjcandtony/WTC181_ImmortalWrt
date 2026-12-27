@@ -26,12 +26,23 @@ on:
         required: true
         default: '00:0C:43:26:59:97'
         type: string
+      breed_layout:
+        description: 'Breed 固件布局（必须与实际使用的 Breed 对应）'
+        required: true
+        default: '小米r3g'
+        type: choice
+        options:
+          - '小米r3g'
+          - 'wtc181魔改'
 
 # This build produces a PRODUCTION sysupgrade firmware:
 #  - UBI/UBIFS root (single autoresize "rootfs" volume, bad-block self-heal)
 #  - LuCI web UI on 192.168.10.1
-#  - classic uImage(kernel)+UBI raw layout that Breed boots from 0x200000
-#  - static DTS partitions: kernel@0x200000(4M) + ubi@0x600000(rest)
+#  - classic uImage(kernel)+UBI raw layout that Breed boots from
+#    0x200000 (小米r3g) or 0x580000 (wtc181魔改)
+#  - static DTS partitions are selected by `breed_layout`:
+#    小米r3g     : kernel@0x200000(4M) + ubi@0x600000(rest)
+#    wtc181魔改  : kernel@0x580000(4M) + ubi@0x980000(rest)
 # Keep the previously working initramfs .bin as a recovery image; flash it
 # from Breed if this build ever fails to boot.
 #
@@ -62,6 +73,35 @@ jobs:
           echo "RELVER=$RELVER" >> "$GITHUB_ENV"
           echo "KVER=$KVER" >> "$GITHUB_ENV"
           echo "Selected STABLE release: $SRC_BRANCH (ImmortalWrt $RELVER, Linux $KVER)"
+
+      - name: Resolve Breed layout
+        run: |
+          set -e
+          # FIX32: two Breed flash layouts, selected by workflow_dispatch input.
+          # 小米r3g    = breed-mt7621-r3g.bin, kernel@0x200000 + ubi@0x600000
+          # wtc181魔改 = WTC181 魔改 Breed (WTC181 OpenWrt (4M)),
+          #              kernel@0x580000 + ubi@0x980000
+          BREED_LAYOUT='${{ inputs.breed_layout }}'
+          case "$BREED_LAYOUT" in
+            '小米r3g')
+              KERNEL_PART='partition@200000'; KERNEL_OFF='0x200000'
+              UBI_PART='partition@600000'; UBI_OFF='0x600000'; UBI_SIZE='0x7a00000'
+              BREED_FLASH_OFF='0x200000'; BREED_SUFFIX='r3g';;
+            'wtc181魔改')
+              KERNEL_PART='partition@580000'; KERNEL_OFF='0x580000'
+              UBI_PART='partition@980000'; UBI_OFF='0x980000'; UBI_SIZE='0x7680000'
+              BREED_FLASH_OFF='0x580000'; BREED_SUFFIX='wtc181mod';;
+            *) echo "ERROR: unknown breed_layout '$BREED_LAYOUT'"; exit 1;;
+          esac
+          echo "BREED_LAYOUT=$BREED_LAYOUT" >> "$GITHUB_ENV"
+          echo "BREED_SUFFIX=$BREED_SUFFIX" >> "$GITHUB_ENV"
+          echo "KERNEL_PART=$KERNEL_PART" >> "$GITHUB_ENV"
+          echo "KERNEL_OFF=$KERNEL_OFF" >> "$GITHUB_ENV"
+          echo "UBI_PART=$UBI_PART" >> "$GITHUB_ENV"
+          echo "UBI_OFF=$UBI_OFF" >> "$GITHUB_ENV"
+          echo "UBI_SIZE=$UBI_SIZE" >> "$GITHUB_ENV"
+          echo "BREED_FLASH_OFF=$BREED_FLASH_OFF" >> "$GITHUB_ENV"
+          echo "Selected Breed layout: $BREED_LAYOUT (kernel@${KERNEL_OFF} 4M + ubi@${UBI_OFF})"
 
       - name: Free disk space
         run: |
@@ -123,6 +163,27 @@ jobs:
           set -e
           cp patches/mt7621_tplink_wtc181.dts \
              openwrt/target/linux/ramips/dts/mt7621_tplink_wtc181.dts
+          # FIX32: rebase the DTS partition table onto the selected Breed
+          # layout. Both layouts keep the same [uImage 4M][UBI] image format;
+          # only the flash offsets differ. bootargs and platform.sh use
+          # partition names (ubi.mtd=ubi), so no other change is needed.
+          DTS=openwrt/target/linux/ramips/dts/mt7621_tplink_wtc181.dts
+          sed -i \
+            -e "s|partition@200000|${KERNEL_PART}|g" \
+            -e "s|0x200000|${KERNEL_OFF}|g" \
+            -e "s|partition@600000|${UBI_PART}|g" \
+            -e "s|0x600000|${UBI_OFF}|g" \
+            -e "s|0x7a00000|${UBI_SIZE}|g" \
+            "$DTS"
+          for pat in \
+            "${KERNEL_PART} {" \
+            "reg = <${KERNEL_OFF} 0x400000>;" \
+            "${UBI_PART} {" \
+            "reg = <${UBI_OFF} ${UBI_SIZE}>;"; do
+            grep -qF "$pat" "$DTS" \
+              || { echo "ERROR: Breed layout '$BREED_LAYOUT' DTS patch failed (missing: $pat)"; exit 1; }
+          done
+          echo "Breed layout patched: $BREED_LAYOUT -> kernel@${KERNEL_OFF}(4M) + ubi@${UBI_OFF}(${UBI_SIZE})"
           # ImmortalWrt master mt7621 subtarget FEATURES lacks "ubifs", so
           # USES_UBIFS is never selected and `make defconfig` silently drops
           # CONFIG_TARGET_ROOTFS_UBIFS (which depends on USES_UBIFS). Add it
@@ -165,10 +226,13 @@ jobs:
           # fresh tag and browsers never keep stale JS.
           BUILDTS=$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)
           BUILDDATE=${BUILDTS:0:8}
-          CACHE_TAG="wtc181-${BUILDTS}-r31"
+          # FIX33: cache tag and system version both carry the Breed layout so
+          # firmware built for 小米r3g and wtc181魔改 are distinguishable.
+          CACHE_TAG="wtc181-${BUILDTS}-r33-${BREED_SUFFIX}"
           mkdir -p openwrt/files/etc
           printf '%s\n' "$CACHE_TAG" > openwrt/files/etc/wtc181-buildtag
           printf '%s\n' "$BUILDDATE" > openwrt/files/etc/wtc181-builddate
+          printf '%s\n' "$BREED_LAYOUT" > openwrt/files/etc/wtc181-breed
           LUCI_JS=openwrt/feeds/luci/modules/luci-base/htdocs/luci-static/resources/luci.js
           [ -f "$LUCI_JS" ] || { echo "ERROR: luci.js source not found for cache-bust"; exit 1; }
           sed -i -E "s/setenv[.]resource_version[[:space:]]*=[[:space:]]*m\[2\];/setenv.resource_version = m[2] ? m[2] + '-$CACHE_TAG' : '$CACHE_TAG';/" "$LUCI_JS"
@@ -183,19 +247,19 @@ jobs:
           # the view JS is deterministic and survives in-system upgrades.
           SYSJS=$(find openwrt/feeds/luci -path '*/luci-static/resources/view/status/include/10_system.js' -print -quit)
           [ -n "$SYSJS" ] || { echo "ERROR: cannot find luci 10_system.js to inject version"; exit 1; }
-          BUILDDATE="$BUILDDATE" SYSJS="$SYSJS" python3 - <<'PYEOF'
+          BUILDDATE="$BUILDDATE" BREED_LAYOUT="$BREED_LAYOUT" SYSJS="$SYSJS" python3 - <<'PYEOF'
           import os
-          p=os.environ['SYSJS']; dt=os.environ['BUILDDATE']
+          p=os.environ['SYSJS']; dt=os.environ['BUILDDATE']; br=os.environ['BREED_LAYOUT']
           s=open(p,encoding='utf-8').read()
           old="_('Firmware Version'), (L.isObject(boardinfo.release) ? boardinfo.release.description + ' / ' : '') + (luciversion || ''),"
           new=("_('Firmware Version'), 'WTC181 ImmortalWrt / ' + "
-               "String(luciversion || '').replace(/~[0-9a-f]+$/, '') + '~%s',") % dt
+               "String(luciversion || '').replace(/~[0-9a-f]+$/, '') + '~%s-%s',") % (dt, br)
           assert s.count(old)==1, 'Firmware Version expression not found (unexpected luci layout)'
           open(p,'w',encoding='utf-8',newline='\n').write(s.replace(old,new))
           PYEOF
           grep -q "WTC181 ImmortalWrt / " "$SYSJS" || { echo "ERROR: version injection into overview JS failed"; exit 1; }
-          grep -q "~${BUILDDATE}" "$SYSJS" || { echo "ERROR: build date injection into overview JS failed"; exit 1; }
-          echo "Overview will show: WTC181 ImmortalWrt / LuCI ...~${BUILDDATE}"
+          grep -q "~${BUILDDATE}-${BREED_LAYOUT}" "$SYSJS" || { echo "ERROR: build date / Breed layout injection into overview JS failed"; exit 1; }
+          echo "Overview will show: WTC181 ImmortalWrt / LuCI ...~${BUILDDATE}-${BREED_LAYOUT}"
           chmod +x openwrt/files/etc/hotplug.d/firmware/11-mt76-caldata
           chmod +x openwrt/files/etc/uci-defaults/99-vpn-default-off 2>/dev/null || true
           chmod +x openwrt/files/etc/uci-defaults/98-wtc181-defaults 2>/dev/null || true
@@ -440,14 +504,27 @@ jobs:
             etc/init.d/wtc181-version \
             etc/wtc181-builddate \
             etc/wtc181-buildtag \
+            etc/wtc181-breed \
             etc/sysctl.conf; do
             [ -f "$ROOTFS/$f" ] || { echo "ERROR: $f MISSING from compiled rootfs - refusing to pack stale image"; exit 1; }
           done
           grep -q 'tplink,wtc181' "$ROOTFS/lib/upgrade/platform.sh" \
             || { echo "ERROR: compiled platform.sh has NO wtc181 upgrade branch - upgrade would be broken"; exit 1; }
           CACHE_TAG_B=$(cat "$ROOTFS/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r31$' \
-            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r31"; exit 1; }
+          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r33-(r3g|wtc181mod)$' \
+            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r33-<layout>"; exit 1; }
+          echo "$CACHE_TAG_B" | grep -q -- "-${BREED_SUFFIX}$" \
+            || { echo "ERROR: /etc/wtc181-buildtag layout '$CACHE_TAG_B' != selected '$BREED_LAYOUT'"; exit 1; }
+          [ "$(cat "$ROOTFS/etc/wtc181-breed" 2>/dev/null | tr -d ' \r\n')" = "$BREED_LAYOUT" ] \
+            || { echo "ERROR: /etc/wtc181-breed does not match selected layout '$BREED_LAYOUT'"; exit 1; }
+          grep -q 'wtc181-breed' "$ROOTFS/etc/init.d/wtc181-version" \
+            || { echo "ERROR: wtc181-version does not read /etc/wtc181-breed"; exit 1; }
+          # FIX32: verify the compiled DTS really matches the selected Breed
+          DTS_BUILT=openwrt/target/linux/ramips/dts/mt7621_tplink_wtc181.dts
+          grep -qF "reg = <${KERNEL_OFF} 0x400000>;" "$DTS_BUILT" \
+            || { echo "ERROR: compiled DTS kernel offset does not match Breed layout '$BREED_LAYOUT'"; exit 1; }
+          grep -qF "reg = <${UBI_OFF} ${UBI_SIZE}>;" "$DTS_BUILT" \
+            || { echo "ERROR: compiled DTS ubi offset does not match Breed layout '$BREED_LAYOUT'"; exit 1; }
           grep -q "$CACHE_TAG_B" "$ROOTFS/www/luci-static/resources/luci.js" \
             || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B - buttons/version may be cached away"; exit 1; }
           grep -q '__wtcSmartRender' "$ROOTFS/www/luci-static/resources/view/network/wireless.js" \
@@ -487,12 +564,12 @@ jobs:
           [ -n "$SYSJS_BUILT" ] || { echo "ERROR: overview JS 10_system.js missing from rootfs"; exit 1; }
           grep -q "WTC181 ImmortalWrt / " "$SYSJS_BUILT" \
             || { echo "ERROR: overview JS does not show concise WTC181 ImmortalWrt version - injection failed"; exit 1; }
-          grep -q "~${BUILDDATE_B}" "$SYSJS_BUILT" \
-            || { echo "ERROR: overview JS build date does not match /etc/wtc181-builddate ($BUILDDATE_B)"; exit 1; }
+          grep -q "~${BUILDDATE_B}-${BREED_LAYOUT}" "$SYSJS_BUILT" \
+            || { echo "ERROR: overview JS version '~${BUILDDATE_B}-${BREED_LAYOUT}' missing (build date or Breed layout mismatch)"; exit 1; }
           if grep -q "WTC181 v" "$SYSJS_BUILT"; then
             echo "ERROR: overview JS still carries a vX.Y version prefix (fix26 removes it)"; exit 1
           fi
-          echo "OK: overview will display WTC181 ImmortalWrt / LuCI ...~${BUILDDATE_B}"
+          echo "OK: overview will display WTC181 ImmortalWrt / LuCI ...~${BUILDDATE_B}-${BREED_LAYOUT}"
           echo "OK: all WTC181 custom files present in compiled rootfs"
           echo "--- files in output dir ---"
           find openwrt/bin/targets/ramips/mt7621 -maxdepth 2 -type f -printf '%P (%s bytes)\n' | sort
@@ -515,6 +592,15 @@ jobs:
             echo "ERROR: breed image suspiciously small ($BSZ bytes)"
             exit 1
           fi
+          # FIX33: give the uploaded image a layout-suffixed filename so the
+          # two Breed layouts can never be confused after downloading.
+          # Suffix goes after "breed"/"sysupgrade" (before .bin) so the
+          # channel keyword is preserved and the original find patterns
+          # ('*breed.bin', '*sysupgrade.bin') never match the copy.
+          BREED_BASE=$(basename "$BREED")
+          BREED_NAMED="${BREED_BASE%.bin}-${BREED_SUFFIX}.bin"
+          cp -f "$BREED" "$OUT/$BREED_NAMED"
+          BREED="$OUT/$BREED_NAMED"
           echo "breed=$BREED" >> "$GITHUB_OUTPUT"
           echo "breed_md5=$(md5sum "$BREED" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "Verified BREED: $BREED ($BSZ bytes)"
@@ -551,6 +637,10 @@ jobs:
           # later firmware-to-firmware upgrades all compare 1.1 == 1.1 and
           # pass. The old FIX15 "./CONTROL require 1.0" guard was REMOVED:
           # ./CONTROL is a file manifest with no compat_version field.
+          SYSU_BASE=$(basename "$SYSU")
+          SYSU_NAMED="${SYSU_BASE%.bin}-${BREED_SUFFIX}.bin"
+          cp -f "$SYSU" "$OUT/$SYSU_NAMED"
+          SYSU="$OUT/$SYSU_NAMED"
           echo "sysupgrade=$SYSU" >> "$GITHUB_OUTPUT"
           echo "sysupgrade_md5=$(md5sum "$SYSU" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "Verified SYSUPGRADE: $SYSU ($SSZ bytes)"
@@ -558,14 +648,14 @@ jobs:
       - name: Upload firmware - BREED (rescue / first flash)
         uses: actions/upload-artifact@v4
         with:
-          name: wtc181-BREED-flash
+          name: wtc181-BREED-flash-${{ env.BREED_SUFFIX }}
           path: ${{ steps.verify.outputs.breed }}
           if-no-files-found: error
 
       - name: Upload firmware - SYSUPGRADE (inside system, keeps config)
         uses: actions/upload-artifact@v4
         with:
-          name: wtc181-SYSUPGRADE-flash
+          name: wtc181-SYSUPGRADE-flash-${{ env.BREED_SUFFIX }}
           path: ${{ steps.verify.outputs.sysupgrade }}
           if-no-files-found: error
 
@@ -576,12 +666,12 @@ jobs:
           set -e
           RUNDATE=$(TZ=Asia/Shanghai date +%Y%m%d)
           RUNDAY=$(TZ=Asia/Shanghai date +%Y-%m-%d)
-          TAG="wtc181-linux-${KVER}-${RUNDATE}-${GITHUB_RUN_NUMBER}"
+          TAG="wtc181-linux-${KVER}-${RUNDATE}-${GITHUB_RUN_NUMBER}-${BREED_SUFFIX}"
           BREED="${{ steps.verify.outputs.breed }}"
           SYSU="${{ steps.verify.outputs.sysupgrade }}"
-          NOTES="WTC181 定制固件 | ImmortalWrt ${{ env.RELVER }} 正式版 | 内核 Linux ${KVER} | 编译日期 ${RUNDAY} | breed.bin=Breed刷机/救砖 | sysupgrade.bin=系统内升级保留配置"
+          NOTES="WTC181 定制固件 | ImmortalWrt ${{ env.RELVER }} 正式版 | 内核 Linux ${KVER} | 编译日期 ${RUNDAY} | Breed 布局 ${BREED_LAYOUT} (kernel@${BREED_FLASH_OFF}, ubi@${UBI_OFF}) | breed.bin=Breed刷机/救砖 | sysupgrade.bin=系统内升级保留配置"
           gh release create "$TAG" "$BREED" "$SYSU" \
-            --title "WTC181 ImmortalWrt ${{ env.RELVER }} 正式版 (Linux ${KVER}, ${RUNDAY})" \
+            --title "WTC181 ImmortalWrt ${{ env.RELVER }} 正式版 (Linux ${KVER}, ${RUNDAY}, ${BREED_LAYOUT})" \
             --notes "$NOTES"
           echo "Published release: $TAG"
 
