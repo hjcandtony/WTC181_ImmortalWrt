@@ -1,5 +1,10 @@
-# WTC181 定制固件（ImmortalWrt）— fix29
+# WTC181 定制固件（ImmortalWrt）— fix30
 
+> fix30 新增（zram + PassWall）：
+> - **zram 压缩内存**：内置 `kmod-zram` + `zram-swap`，开机自动建立 RAM 内的压缩 swap（不写 NAND，不影响闪存寿命），缓解 115MB 内存下的 OOM。出厂默认 32 MiB、`lzo-rle`、优先级 100，`vm.swappiness=30`；均可通过 UCI（`system.@system[0].zram_*`）修改或用 `/etc/init.d/zram disable` 关闭。
+> - **PassWall**：内置 `luci-app-passwall` 及所需内核模块（`kmod-nf-socket` / `kmod-nft-socket` / `kmod-nf-tproxy` / `kmod-nft-tproxy`）与 `ip-full`，默认关闭（与现有 VPN 一致），在 Web「服务 → PassWall」按需启用。因 mipsel 默认拉 Rust 客户端需交叉编译 Rust，已显式关闭该可选组件（其余代理核心仍可在 LuCI 选择）。
+> - 缓存标记升为 `wtc181-<构建时间戳>-r30`，编译前/后强制校验 zram 与 PassWall 相关文件、内核模块及 sysctl 均进入镜像。
+>
 > fix29 修正（正式版 802.1Q VLAN 校验）：
 > - 官方正式版 `v25.12.2 / v24.10.7` 内核已内置 `CONFIG_VLAN_8021Q=y`，不再提供 `kmod-8021q` 独立包；从功能硬校验与 `diffconfig.sysupgrade` 中移除该包，改为校验对应内核配置里的 `CONFIG_VLAN_8021Q=y`，确保 VLAN / 单臂路由功能仍然具备。
 > - 缓存标记升为 `wtc181-<构建时间戳>-r29`。
@@ -30,10 +35,11 @@
 - **配置快照**（Web「备份与更新」页）：初始化基线 / 创建 / 恢复 / 删除，可设上限与跨升级保留
 - **恢复出厂设置**（Web「系统 → 备份与更新」页）：一键还原固件出厂配置并重启，UBIFS 固件可用
 - **VPN**：WireGuard / OpenVPN / IPsec 已内置，默认关闭，用时在 Web 开启
+- **PassWall**：已内置（含所需 tproxy/socket 内核模块与 `ip-full`），默认关闭；与 HomeProxy 二选一，勿同时开启（115MB 内存 OOM 风险）
 - **VLAN / 单臂路由**（802.1Q）、**PPPoE 拨号**
 - **中国本地化**：时区 CST-8、NTP 阿里+腾讯、国家码 CN
 - **双色电源灯**：红灯闪=正在联网，绿灯亮=外网正常，红灯常亮=断网
-- **内存优化**：`vm.min_free_kbytes=8192`
+- **内存优化**：`vm.min_free_kbytes=8192`、`zram` 压缩 swap（默认 32 MiB / `lzo-rle`，`vm.swappiness=30`，UCI 可改）
 
 ## 刷机
 1. 首次刷机 / 救砖：用 Breed 刷 `*-breed.bin`（覆盖配置）。

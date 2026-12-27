@@ -50,7 +50,9 @@ for f in \
   etc/init.d/wtc181-version \
   etc/wtc181-builddate \
   etc/wtc181-buildtag \
-  etc/sysctl.conf; do
+  etc/sysctl.conf \
+  etc/init.d/zram \
+  etc/init.d/passwall; do
   [ -f "$ROOTFS_LOCAL/$f" ] || { echo "ERROR: $f missing from compiled rootfs"; exit 1; }
 done
 grep -q 'tplink,wtc181' "$ROOTFS_LOCAL/lib/upgrade/platform.sh" \
@@ -67,8 +69,18 @@ grep -q 'wtc181-factory-reset' "$ROOTFS_LOCAL/www/luci-static/resources/view/sys
   || { echo "ERROR: compiled flash.js has no factory-reset button"; exit 1; }
 grep -q 'vm.min_free_kbytes=8192' "$ROOTFS_LOCAL/etc/sysctl.conf" \
   || { echo "ERROR: sysctl.conf in compiled rootfs lacks vm.min_free_kbytes=8192"; exit 1; }
+grep -q 'vm.swappiness=30' "$ROOTFS_LOCAL/etc/sysctl.conf" \
+  || { echo "ERROR: sysctl.conf in compiled rootfs lacks vm.swappiness=30"; exit 1; }
+grep -q "zram_size_mb='32'" "$ROOTFS_LOCAL/etc/uci-defaults/98-wtc181-defaults" \
+  || { echo "ERROR: compiled 98-wtc181-defaults lacks zram defaults"; exit 1; }
+grep -q 'passwall' "$ROOTFS_LOCAL/etc/uci-defaults/99-vpn-default-off" \
+  || { echo "ERROR: compiled 99-vpn-default-off does not disable passwall by default"; exit 1; }
+find "$ROOTFS_LOCAL/lib/modules" -name 'zram.ko' -print -quit | grep -q . \
+  || { echo "ERROR: compiled rootfs lacks zram.ko kernel module"; exit 1; }
+find "$ROOTFS_LOCAL/lib/modules" -name 'nft_tproxy.ko' -print -quit | grep -q . \
+  || { echo "ERROR: compiled rootfs lacks nft_tproxy.ko (PassWall dependency)"; exit 1; }
 CACHE_TAG_B=$(cat "$ROOTFS_LOCAL/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r29$' \
+echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r30$' \
   || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B')"; exit 1; }
 grep -q "$CACHE_TAG_B" "$ROOTFS_LOCAL/www/luci-static/resources/luci.js" \
   || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B"; exit 1; }

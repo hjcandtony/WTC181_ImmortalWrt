@@ -24,6 +24,11 @@ passwd -d root >/dev/null 2>&1 || true
 # from an older image gets corrected. This is the single source of truth;
 # the running unit, fresh installs and all later upgrades stay on 1.1.
 uci set system.@system[0].compat_version='1.1'
+# FIX30: conservative zram defaults for 115 MiB RAM (32 MiB disk, lzo-rle,
+# priority 100). First boot only; every value stays editable via UCI/LuCI.
+uci set system.@system[0].zram_size_mb='32'
+uci set system.@system[0].zram_comp_algo='lzo-rle'
+uci set system.@system[0].zram_priority='100'
 uci commit system
 
 # FIX22/FIX26: enable the firmware-identification publisher service so the

@@ -82,3 +82,36 @@ CONFIG_PACKAGE_luci-app-ipsec-vpnd=y
 # kernels (6.12 / 6.6) compile CONFIG_VLAN_8021Q=y directly into the kernel,
 # so there is no separate kmod-8021q package; eth0.x VLAN sub-interfaces work
 # out of the box. Do NOT disable CONFIG_VLAN_8021Q in the kernel config.
+
+# ---------------------------------------------------------------------------
+# FIX30: zram compressed swap (RAM-only, never touches NAND)
+# kmod-zram pulls kmod-lib-lzo + busybox swapon -d/-p through its Kconfig
+# dependencies. UCI defaults (32 MiB / lzo-rle / priority 100) are set in
+# files/etc/uci-defaults/98-wtc181-defaults and remain user-editable.
+# ---------------------------------------------------------------------------
+CONFIG_PACKAGE_kmod-zram=y
+CONFIG_PACKAGE_zram-swap=y
+# /etc/init.d/zram calls `busybox swapon -d -p 100`; make sure -d (discard)
+# and -p (priority) are present instead of relying on implicit Kconfig resolution.
+CONFIG_BUSYBOX_CONFIG_MKSWAP=y
+CONFIG_BUSYBOX_CONFIG_SWAPON=y
+CONFIG_BUSYBOX_CONFIG_SWAPOFF=y
+CONFIG_BUSYBOX_CONFIG_FEATURE_SWAPON_DISCARD=y
+CONFIG_BUSYBOX_CONFIG_FEATURE_SWAPON_PRI=y
+
+# ---------------------------------------------------------------------------
+# FIX30: PassWall (compiled in, disabled by default via 99-vpn-default-off)
+# Custom kernel ABI means kmod-* cannot be installed later from a public repo,
+# so all tproxy/socket modules must be built into this image.
+# ip-full conflicts with ip-tiny: switch explicitly.
+# Shadowsocks Rust client defaults to y on mipsel and would require a Rust
+# cross-toolchain; disable it (all other mipsel-compatible components stay).
+# ---------------------------------------------------------------------------
+CONFIG_PACKAGE_ip-full=y
+# CONFIG_PACKAGE_ip-tiny is not set
+CONFIG_PACKAGE_kmod-nf-socket=y
+CONFIG_PACKAGE_kmod-nft-socket=y
+CONFIG_PACKAGE_kmod-nf-tproxy=y
+CONFIG_PACKAGE_kmod-nft-tproxy=y
+CONFIG_PACKAGE_luci-app-passwall=y
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Shadowsocks_Rust_Client is not set
