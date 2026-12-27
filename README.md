@@ -1,5 +1,9 @@
-# WTC181 定制固件（ImmortalWrt）— fix30
+# WTC181 定制固件（ImmortalWrt）— fix31
 
+> fix31 修正（zram 的 busybox 配置校验）：
+> - 移除 `diffconfig.sysupgrade` 中 5 行无效的 `CONFIG_BUSYBOX_CONFIG_*`（未开启 `BUSYBOX_CUSTOM` 时这些符号不会进入 `.config`，会触发 Generate config 阶段误报丢失）；改为校验上游 `Config-defaults.in` 中默认已开启的 `MKSWAP / SWAPON / SWAPOFF / FEATURE_SWAPON_DISCARD / FEATURE_SWAPON_PRI`。zram 功能与默认值不变。
+> - 缓存标记升为 `wtc181-<构建时间戳>-r31`。
+>
 > fix30 新增（zram + PassWall）：
 > - **zram 压缩内存**：内置 `kmod-zram` + `zram-swap`，开机自动建立 RAM 内的压缩 swap（不写 NAND，不影响闪存寿命），缓解 115MB 内存下的 OOM。出厂默认 32 MiB、`lzo-rle`、优先级 100，`vm.swappiness=30`；均可通过 UCI（`system.@system[0].zram_*`）修改或用 `/etc/init.d/zram disable` 关闭。
 > - **PassWall**：内置 `luci-app-passwall` 及所需内核模块（`kmod-nf-socket` / `kmod-nft-socket` / `kmod-nf-tproxy` / `kmod-nft-tproxy`）与 `ip-full`，默认关闭（与现有 VPN 一致），在 Web「服务 → PassWall」按需启用。因 mipsel 默认拉 Rust 客户端需交叉编译 Rust，已显式关闭该可选组件（其余代理核心仍可在 LuCI 选择）。
