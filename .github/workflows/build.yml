@@ -165,7 +165,7 @@ jobs:
           # fresh tag and browsers never keep stale JS.
           BUILDTS=$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)
           BUILDDATE=${BUILDTS:0:8}
-          CACHE_TAG="wtc181-${BUILDTS}-r29"
+          CACHE_TAG="wtc181-${BUILDTS}-r30"
           mkdir -p openwrt/files/etc
           printf '%s\n' "$CACHE_TAG" > openwrt/files/etc/wtc181-buildtag
           printf '%s\n' "$BUILDDATE" > openwrt/files/etc/wtc181-builddate
@@ -315,7 +315,15 @@ jobs:
             CONFIG_PACKAGE_kmod-mt7915e=y \
             CONFIG_PACKAGE_kmod-mt7915-firmware=y \
             CONFIG_PACKAGE_mtd=y \
-            CONFIG_PACKAGE_ubi-utils=y; do
+            CONFIG_PACKAGE_ubi-utils=y \
+            CONFIG_PACKAGE_kmod-zram=y \
+            CONFIG_PACKAGE_zram-swap=y \
+            CONFIG_BUSYBOX_CONFIG_FEATURE_SWAPON_DISCARD=y \
+            CONFIG_BUSYBOX_CONFIG_FEATURE_SWAPON_PRI=y \
+            CONFIG_PACKAGE_luci-app-passwall=y \
+            CONFIG_PACKAGE_ip-full=y \
+            CONFIG_PACKAGE_kmod-nft-socket=y \
+            CONFIG_PACKAGE_kmod-nft-tproxy=y; do
             # FIX28: $sym already includes "=y" - use exact whole-line match.
             grep -qFx "$sym" .config \
               || { echo "ERROR: stable release $RELVER lost required feature $sym"; exit 1; }
@@ -425,8 +433,8 @@ jobs:
           grep -q 'tplink,wtc181' "$ROOTFS/lib/upgrade/platform.sh" \
             || { echo "ERROR: compiled platform.sh has NO wtc181 upgrade branch - upgrade would be broken"; exit 1; }
           CACHE_TAG_B=$(cat "$ROOTFS/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r29$' \
-            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r29"; exit 1; }
+          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r30$' \
+            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r30"; exit 1; }
           grep -q "$CACHE_TAG_B" "$ROOTFS/www/luci-static/resources/luci.js" \
             || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B - buttons/version may be cached away"; exit 1; }
           grep -q '__wtcSmartRender' "$ROOTFS/www/luci-static/resources/view/network/wireless.js" \
@@ -441,6 +449,21 @@ jobs:
             || { echo "ERROR: compiled flash.js has no factory-reset button"; exit 1; }
           grep -q 'vm.min_free_kbytes=8192' "$ROOTFS/etc/sysctl.conf" \
             || { echo "ERROR: compiled sysctl.conf lacks vm.min_free_kbytes=8192"; exit 1; }
+          # FIX30: zram + PassWall must really be in the compiled rootfs
+          [ -f "$ROOTFS/etc/init.d/zram" ] \
+            || { echo "ERROR: compiled rootfs lacks /etc/init.d/zram (zram-swap)"; exit 1; }
+          [ -f "$ROOTFS/etc/init.d/passwall" ] \
+            || { echo "ERROR: compiled rootfs lacks /etc/init.d/passwall"; exit 1; }
+          find "$ROOTFS/lib/modules" -name 'zram.ko' -print -quit | grep -q . \
+            || { echo "ERROR: compiled rootfs lacks zram.ko kernel module"; exit 1; }
+          find "$ROOTFS/lib/modules" -name 'nft_tproxy.ko' -print -quit | grep -q . \
+            || { echo "ERROR: compiled rootfs lacks nft_tproxy.ko (PassWall dependency)"; exit 1; }
+          grep -q 'vm.swappiness=30' "$ROOTFS/etc/sysctl.conf" \
+            || { echo "ERROR: compiled sysctl.conf lacks vm.swappiness=30"; exit 1; }
+          grep -q "zram_size_mb='32'" "$ROOTFS/etc/uci-defaults/98-wtc181-defaults" \
+            || { echo "ERROR: compiled 98-wtc181-defaults lacks zram defaults"; exit 1; }
+          grep -q 'passwall' "$ROOTFS/etc/uci-defaults/99-vpn-default-off" \
+            || { echo "ERROR: compiled 99-vpn-default-off does not disable passwall by default"; exit 1; }
           grep -q "compat_version='1.1'" "$ROOTFS/etc/uci-defaults/98-wtc181-defaults" \
             || { echo "ERROR: running-system compat_version not pinned to 1.1 - upgrade may be blocked"; exit 1; }
           BUILDDATE_B=$(cat "$ROOTFS/etc/wtc181-builddate" 2>/dev/null | tr -d ' \r\n')
