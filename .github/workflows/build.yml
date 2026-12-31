@@ -251,7 +251,7 @@ jobs:
           BUILDDATE=${BUILDTS:0:8}
           # FIX33: cache tag and system version both carry the Breed layout so
           # firmware built for 小米r3g and wtc181魔改 are distinguishable.
-          CACHE_TAG="wtc181-${BUILDTS}-r36-${BREED_SUFFIX}"
+          CACHE_TAG="wtc181-${BUILDTS}-r37-${BREED_SUFFIX}"
           mkdir -p openwrt/files/etc
           printf '%s\n' "$CACHE_TAG" > openwrt/files/etc/wtc181-buildtag
           printf '%s\n' "$BUILDDATE" > openwrt/files/etc/wtc181-builddate
@@ -592,8 +592,8 @@ jobs:
           grep -q 'tplink,wtc181' "$ROOTFS/lib/upgrade/platform.sh" \
             || { echo "ERROR: compiled platform.sh has NO wtc181 upgrade branch - upgrade would be broken"; exit 1; }
           CACHE_TAG_B=$(cat "$ROOTFS/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r36-(r3g|wtc181mod)$' \
-            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r36-<layout>"; exit 1; }
+          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r37-(r3g|wtc181mod)$' \
+            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r37-<layout>"; exit 1; }
           echo "$CACHE_TAG_B" | grep -q -- "-${BREED_SUFFIX}$" \
             || { echo "ERROR: /etc/wtc181-buildtag layout '$CACHE_TAG_B' != selected '$BREED_LAYOUT'"; exit 1; }
           [ "$(cat "$ROOTFS/etc/wtc181-breed" 2>/dev/null | tr -d ' \r\n')" = "$BREED_LAYOUT" ] \
@@ -628,8 +628,9 @@ jobs:
             || { echo "ERROR: connection details LuCI view missing API call"; exit 1; }
           grep -q 'dnsmasq' "$ROOTFS/www/cgi-bin/wtc181-conns" \
             || { echo "ERROR: connection details CGI lacks dnsmasq domain mapping"; exit 1; }
-          grep -q 'wtc181-index' "$ROOTFS/www/cgi-bin/wtc181-index" \
-            || { echo "ERROR: index CGI wrong content"; exit 1; }
+          grep -q 'Status: 302 Found' "$ROOTFS/www/cgi-bin/wtc181-index" \
+            && grep -q 'Location: /cgi-bin/luci/' "$ROOTFS/www/cgi-bin/wtc181-index" \
+            || { echo "ERROR: index CGI wrong content (expected 302 redirect to /cgi-bin/luci/)"; exit 1; }
           grep -q 'Cache-Control: no-store' "$ROOTFS/www/cgi-bin/wtc181-index" \
             || { echo "ERROR: index CGI lacks no-store Cache-Control"; exit 1; }
           grep -q 'logqueries' "$ROOTFS/etc/init.d/wtc181-version" \
