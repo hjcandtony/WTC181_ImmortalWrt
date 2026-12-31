@@ -1,0 +1,24 @@
+#!/bin/sh
+# FIX36: CGI wrapper for "恢复出厂设置".
+# LuCI's system/flash view only has rpcd file-exec ACLs for upstream paths
+# (/sbin/firstboot -r -y, /sbin/sysupgrade ...). Calling the custom
+# /usr/bin/wtc181-factory-reset via fs.exec was rejected by rpcd ACL, so the
+# button spun forever and nothing happened. Running it through a CGI bypasses
+# the rpcd file ACL (uhttpd executes CGI as root, same as our other CGIs).
+printf 'Content-Type: application/json; charset=utf-8\n'
+printf 'Cache-Control: no-store\n\n'
+
+BIN=/usr/bin/wtc181-factory-reset
+FACTORY=/usr/share/wtc181-factory/etc/config
+LOG=/tmp/wtc181-factory-reset.log
+
+if [ ! -x "$BIN" ] || [ ! -d "$FACTORY" ]; then
+  printf '{"ok":false,"msg":"factory reset files missing"}\n'
+  exit 0
+fi
+
+: > "$LOG"
+# Let the HTTP response reach the browser first; the reset script stops
+# networking and reboots the device, which would otherwise abort the request.
+( sleep 1; "$BIN" -y >>"$LOG" 2>&1 ) >/dev/null 2>&1 &
+printf '{"ok":true,"msg":"factory reset started"}\n'

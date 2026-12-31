@@ -65,14 +65,33 @@ return view.extend({
 
 		var curSrc = String(st.source || 'wan').split(/[ ,]+/);
 		var srcInputs = {};
-		var srcBox = E('div');
-		PORTS.forEach(function(p) {
-			var cb = E('input', { 'type': 'checkbox' });
+		// FIX36: do NOT use nested <label> here. The Argon theme styles
+		// labels inside .cbi-value-field as blocks/columns, which pushed the
+		// checkboxes onto a second line and made them overlap the next row.
+		// Use plain spans with explicit inline layout that cannot be
+		// overridden by the theme's label rules.
+		var srcBox = E('div', {
+			'style': 'display:flex !important;flex-wrap:wrap;gap:8px 22px;align-items:center;float:none;clear:both;width:100%;max-width:100%;'
+		});
+		PORTS.forEach(function(p, idx) {
+			var cb = E('input', {
+				'type': 'checkbox',
+				'id': 'wtc181-pm-src-' + p,
+				'style': 'width:auto !important;height:auto !important;min-width:0 !important;margin:0 !important;padding:0 !important;float:none !important;position:static !important;display:inline-block !important;vertical-align:middle;'
+			});
 			if (curSrc.indexOf(p) >= 0) cb.checked = true;
 			srcInputs[p] = cb;
-			srcBox.appendChild(E('label', { 'style': 'display:inline-block;margin-right:16px;' }, [
-				cb, ' ', p === 'wan' ? 'WAN（wan）' : portName(p)
-			]));
+			var txt = p === 'wan' ? 'WAN（wan）' : portName(p) + '（' + p + '）';
+			var item = E('span', {
+				'style': 'display:inline-flex !important;align-items:center;gap:6px;margin:0 !important;padding:0 !important;float:none !important;position:static !important;white-space:nowrap;line-height:1.6;font-weight:normal;cursor:pointer;'
+			}, [
+				cb,
+				E('span', { 'style': 'display:inline;margin:0;padding:0;float:none;' }, txt)
+			]);
+			item.addEventListener('click', function(ev) {
+				if (ev.target !== cb) cb.checked = !cb.checked;
+			});
+			srcBox.appendChild(item);
 		});
 
 		var selTarget = E('select', { 'class': 'cbi-input-select' });

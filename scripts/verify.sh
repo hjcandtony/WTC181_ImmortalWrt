@@ -58,6 +58,16 @@ for f in \
   www/luci-static/resources/view/network/portmirror.js \
   usr/share/luci/menu.d/wtc181-portmirror.json \
   usr/share/rpcd/acl.d/wtc181-portmirror.json \
+  www/cgi-bin/wtc181-factory-reset \
+  www/cgi-bin/wtc181-index \
+  www/cgi-bin/wtc181-conns \
+  www/luci-static/resources/view/network/connections.js \
+  usr/share/luci/menu.d/wtc181-connections.json \
+  usr/share/rpcd/acl.d/wtc181-connections.json \
+  usr/share/wtc181-factory/etc/config/uhttpd \
+  usr/share/wtc181-factory/etc/config/dhcp \
+  usr/share/wtc181-factory/etc/config/firewall \
+  usr/share/wtc181-factory/etc/config/dropbear \
   etc/sysctl.conf \
   etc/init.d/zram; do
   [ -f "$ROOTFS_LOCAL/$f" ] || { echo "ERROR: $f missing from compiled rootfs"; exit 1; }
@@ -74,6 +84,20 @@ grep -q 'psk2' "$ROOTFS_LOCAL/usr/bin/wtc181-smartwifi" \
   || { echo "ERROR: smartwifi CLI cannot enable unified WPA2 password"; exit 1; }
 grep -q 'wtc181-factory-reset' "$ROOTFS_LOCAL/www/luci-static/resources/view/system/flash.js" \
   || { echo "ERROR: compiled flash.js has no factory-reset button"; exit 1; }
+grep -q "wtc181-factory-reset',{method:'POST'" "$ROOTFS_LOCAL/www/luci-static/resources/view/system/flash.js" \
+  || { echo "ERROR: flash.js factory reset does not call the CGI wrapper"; exit 1; }
+grep -q 'admin/network/connections' "$ROOTFS_LOCAL/usr/share/luci/menu.d/wtc181-connections.json" \
+  || { echo "ERROR: connection details LuCI menu entry missing"; exit 1; }
+grep -q 'action=list' "$ROOTFS_LOCAL/www/luci-static/resources/view/network/connections.js" \
+  || { echo "ERROR: connection details LuCI view missing API call"; exit 1; }
+grep -q 'dnsmasq' "$ROOTFS_LOCAL/www/cgi-bin/wtc181-conns" \
+  || { echo "ERROR: connection details CGI lacks dnsmasq domain mapping"; exit 1; }
+grep -q 'Cache-Control: no-store' "$ROOTFS_LOCAL/www/cgi-bin/wtc181-index" \
+  || { echo "ERROR: index CGI lacks no-store Cache-Control"; exit 1; }
+grep -q 'logqueries' "$ROOTFS_LOCAL/etc/init.d/wtc181-version" \
+  || { echo "ERROR: wtc181-version init does not enable dnsmasq logqueries"; exit 1; }
+grep -q 'wtc181-index' "$ROOTFS_LOCAL/etc/uci-defaults/98-wtc181-defaults" \
+  || { echo "ERROR: 98-wtc181-defaults does not configure uhttpd index_page"; exit 1; }
 grep -q 'vm.min_free_kbytes=8192' "$ROOTFS_LOCAL/etc/sysctl.conf" \
   || { echo "ERROR: sysctl.conf in compiled rootfs lacks vm.min_free_kbytes=8192"; exit 1; }
 grep -q 'vm.swappiness=30' "$ROOTFS_LOCAL/etc/sysctl.conf" \
@@ -89,7 +113,10 @@ for f in \
   usr/bin/wtc181-portmirror \
   www/cgi-bin/wtc181-portmirror \
   etc/init.d/wtc181-portmirror \
-  etc/init.d/wtc181-conntrack-acct; do
+  etc/init.d/wtc181-conntrack-acct \
+  www/cgi-bin/wtc181-factory-reset \
+  www/cgi-bin/wtc181-index \
+  www/cgi-bin/wtc181-conns; do
   [ -x "$ROOTFS_LOCAL/$f" ] || { echo "ERROR: compiled rootfs lacks executable $f"; exit 1; }
 done
 grep -q "option enabled '0'" "$ROOTFS_LOCAL/etc/config/wtc181-portmirror" \
@@ -113,7 +140,7 @@ done
 [ -f "$ROOTFS_LOCAL/etc/init.d/nlbwmon" ] \
   || { echo "ERROR: compiled rootfs lacks /etc/init.d/nlbwmon"; exit 1; }
 CACHE_TAG_B=$(cat "$ROOTFS_LOCAL/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r35-(r3g|wtc181mod)$' \
+echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r36-(r3g|wtc181mod)$' \
   || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B')"; exit 1; }
 grep -q "$CACHE_TAG_B" "$ROOTFS_LOCAL/www/luci-static/resources/luci.js" \
   || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B"; exit 1; }

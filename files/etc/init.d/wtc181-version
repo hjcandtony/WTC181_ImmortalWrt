@@ -14,8 +14,32 @@ VFILE=/etc/wtc181-builddate
 BFILE=/etc/wtc181-breed
 RELEASE=/etc/openwrt_release
 
+# FIX36: idempotent runtime config migrations (work on already-upgraded
+# systems whose /etc/config was preserved, and after a factory reset):
+#  1) uhttpd first index page -> our CGI 302 with Cache-Control: no-store,
+#     so browsers never cache the "/" -> "/cgi-bin/luci/" redirect again.
+#  2) enable dnsmasq query logging for the 连接详情 page's domain column.
+ensure_runtime_config() {
+	if [ -x /www/cgi-bin/wtc181-index ]; then
+		if ! uci -q show uhttpd.main.index_page 2>/dev/null | grep -q 'cgi-bin/wtc181-index'; then
+			uci -q delete uhttpd.main.index_page 2>/dev/null || true
+			if uci -q add_list uhttpd.main.index_page='cgi-bin/wtc181-index' 2>/dev/null; then
+				uci -q commit uhttpd
+				/etc/init.d/uhttpd reload >/dev/null 2>&1 || true
+			fi
+		fi
+	fi
+	if [ "$(uci -q get dhcp.@dnsmasq[0].logqueries 2>/dev/null)" != "1" ]; then
+		if uci -q set dhcp.@dnsmasq[0].logqueries='1' 2>/dev/null; then
+			uci -q commit dhcp
+			/etc/init.d/dnsmasq reload >/dev/null 2>&1 || /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+		fi
+	fi
+}
+
 start() {
 	local ver breed fullver desc rev
+	ensure_runtime_config
 	ver=$(cat "$VFILE" 2>/dev/null | tr -d ' \r\n')
 	case "$ver" in
 		[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;

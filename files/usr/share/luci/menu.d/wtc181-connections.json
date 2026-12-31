@@ -1,0 +1,13 @@
+{
+	"admin/network/connections": {
+		"title": "连接详情",
+		"order": 61,
+		"action": {
+			"type": "view",
+			"path": "network/connections"
+		},
+		"depends": {
+			"acl": [ "wtc181-connections" ]
+		}
+	}
+}

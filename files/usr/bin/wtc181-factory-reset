@@ -1,26 +1,43 @@
 #!/bin/sh
-# FIX27: restore factory defaults on UBIFS single-volume rootfs.
+# FIX27/FIX36: restore factory defaults on UBIFS single-volume rootfs.
 # OpenWrt's `firstboot -r` relies on a squashfs /rom plus a jffs2 overlay,
-# which this UBI/UBIFS image does not have - that is why the stock "Perform
-# reset" button never appeared in LuCI. A pristine copy of the factory
-# /etc/config is baked into /usr/share/wtc181-factory/etc/config at build
-# time (AFTER workflow MAC substitution), so this works on UBIFS.
+# which this UBI/UBIFS image does not have. A complete pristine copy of the
+# factory /etc/config is baked into /usr/share/wtc181-factory/etc/config at
+# build time (AFTER package default configs + our files/ overlay + MAC
+# substitution), so restoring it brings back EVERY config (network, wireless,
+# system, luci, firewall, dhcp, dropbear, uhttpd, nlbwmon, ...), not just the
+# handful of files shipped in files/etc/config.
 set -e
 FACTORY=/usr/share/wtc181-factory/etc/config
 [ "${1:-}" = "-y" ] || { echo "usage: $0 -y"; exit 1; }
 [ -d "$FACTORY" ] || { echo "ERROR: factory defaults missing"; exit 1; }
 
+echo "[factory-reset] restoring all configs from $FACTORY"
 /etc/init.d/network stop >/dev/null 2>&1 || true
+mkdir -p /etc/config
 rm -f /etc/config/*
 cp -a "$FACTORY/." /etc/config/
 
 # uci-defaults scripts self-delete on first boot, so re-apply the essential
 # runtime invariants they normally set after a factory reset.
 uci set system.@system[0].compat_version='1.1'
+# FIX30/FIX36: conservative zram defaults (in case the factory snapshot is
+# from an image without them).
+uci set system.@system[0].zram_size_mb='32'
+uci set system.@system[0].zram_comp_algo='lzo-rle'
+uci set system.@system[0].zram_priority='100'
 uci commit system
+# FIX36: dnsmasq query logging is needed by the 连接详情 page's domain column.
+uci -q set dhcp.@dnsmasq[0].logqueries='1' 2>/dev/null || true
+uci -q commit dhcp 2>/dev/null || true
 printf 'CST-8\n' > /etc/TZ
+
+for svc in wtc181-version wtc181-conntrack-acct wtc181-portmirror; do
+	if [ -x "/etc/init.d/$svc" ]; then
+		"/etc/init.d/$svc" enable >/dev/null 2>&1 || true
+	fi
+done
 if [ -x /etc/init.d/wtc181-version ]; then
-	/etc/init.d/wtc181-version enable >/dev/null 2>&1 || true
 	/etc/init.d/wtc181-version boot >/dev/null 2>&1 || true
 fi
 for svc in ubihealthd; do

@@ -31,6 +31,18 @@ uci set system.@system[0].zram_comp_algo='lzo-rle'
 uci set system.@system[0].zram_priority='100'
 uci commit system
 
+# FIX36: enable dnsmasq query logging so the 连接详情 page can show domains.
+uci -q set dhcp.@dnsmasq[0].logqueries='1' 2>/dev/null || true
+uci -q commit dhcp 2>/dev/null || true
+
+# FIX36: make uhttpd's first index page our no-store 302 CGI, so "/" never
+# gets cached by browsers and 192.168.1.1 can switch between devices cleanly.
+if [ -x /www/cgi-bin/wtc181-index ]; then
+	uci -q delete uhttpd.main.index_page 2>/dev/null || true
+	uci -q add_list uhttpd.main.index_page='cgi-bin/wtc181-index' 2>/dev/null || true
+	uci -q commit uhttpd 2>/dev/null || true
+fi
+
 # FIX22/FIX26: enable the firmware-identification publisher service so the
 # system reports WTC181 ImmortalWrt <build date>. Enabling once here is enough: the
 # enabled state lives in the preserved /etc/rc.d and survives later upgrades.

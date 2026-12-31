@@ -1,0 +1,8 @@
+{
+	"wtc181-connections": {
+		"description": "WTC181 connection details page (conntrack CGI)",
+		"read": {
+			"uci": [ "wtc181-connections" ]
+		}
+	}
+}

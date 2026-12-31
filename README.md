@@ -1,5 +1,16 @@
-# WTC181 定制固件（ImmortalWrt）— fix35
+# WTC181 定制固件（ImmortalWrt）— fix36
 
+> fix36 变更（修 bug + 新增自研连接详情/域名解析）：
+> - **修复端口镜像页面错位**：`网络 → 端口镜像`「源端口（可多选）」的 WAN/LAN1/LAN2/LAN3 复选框被 Argon 主题的 label 样式挤到第二行并与下一行重叠；改为不依赖 `<label>` 的弹性布局并加内联优先级，四个端口一行对齐显示。
+> - **修复恢复出厂设置无效**：
+>   - 原因：LuCI 的 flash 视图只被 rpcd 放行 `/sbin/firstboot -r -y` 等上游命令，原按钮直接 `fs.exec('/usr/bin/wtc181-factory-reset -y')` 被 ACL 拒绝，界面一直转圈不生效。现改为调用 CGI `/cgi-bin/wtc181-factory-reset`（uhttpd 以 root 执行），先返回结果再执行恢复脚本。
+>   - 同时修掉原恢复脚本只恢复 `files/etc/config`（7 个文件）会删掉 dhcp/firewall/dropbear/uhttpd 等配置的隐患：编译期在 `include/rootfs.mk` 的 `prepare_rootfs` 钩子里，把「包默认配置 + files/ 覆盖」之后的完整 `/etc/config` 打成出厂快照 `/usr/share/wtc181-factory/etc/config`；恢复时整目录还原，并重新应用 compat 1.1、zram 默认值、CST-8 时区、dnsmasq 查询日志与各开机服务。
+> - **修复 192.168.1.1 总跳 `/cgi-bin/luci/`、换设备需清缓存**：根路径改由 CGI `/cgi-bin/wtc181-index` 返回 `302 → /cgi-bin/luci/` 且带 `Cache-Control: no-store`，不再让浏览器缓存旧的静态 `index.html` 跳转；uhttpd `index_page` 由 98 默认脚本和 `wtc181-version` 开机自动补齐（升级保留配置也生效）。
+> - **新增自研「网络 → 连接详情」页面 + 域名解析**：
+>   - 选择设备（来自 DHCP 租约 + ARP 表），实时列出该设备主动发起的 TCP/UDP 连接：服务（按端口静态标注）、协议、源地址/端口、目的地址、**域名解析**、目的端口、累计上行/下行、连接状态；支持 2/5/10 秒自动刷新与「清除连接」。
+>   - 数据来自 fix34/35 已有的内核 conntrack 表（`nf_conntrack_acct=1` 计字节）；**域名解析**通过开启 dnsmasq 查询日志（`dhcp.@dnsmasq[0].logqueries=1`，98 脚本与 `wtc181-version` 自动设置），CGI 从 `logread` 的 `reply/cached <域名> is <IP>` 生成 IP→域名映射并显示在「域名解析」列；无 DPI，不显示精确应用名，日志滚动后旧域名显示 `-`。
+> - 缓存标记升为 `wtc181-<构建时间戳>-r36-<r3g|wtc181mod>`；编译后强制校验新增 CGI、页面、菜单/ACL、出厂完整配置快照（uhttpd/dhcp/firewall/dropbear 等）与关键内容。
+>
 > fix35 修正（fix34 编译后校验报错）：
 > - `tc-full` 包实际安装的是单个可执行文件 `/usr/libexec/tc-full`，不是 `/usr/libexec/tc-full/tc`；修正 `scripts/verify.sh` 与 `.github/workflows/build.yml` 中的路径校验，避免 “compiled rootfs lacks usr/libexec/tc-full/tc” 误报。
 > - 端口镜像脚本优先直接调用 `/usr/libexec/tc-full`（其次 `/usr/libexec/tc-tiny`，再退回 `tc` / `/sbin/tc`），不再依赖 `/sbin/tc` 符号链接；开机恢复与 Web 应用更稳。
@@ -63,7 +74,7 @@
 - **恢复出厂设置**（Web「系统 → 备份与更新」页）：一键还原固件出厂配置并重启，UBIFS 固件可用
 - **VPN**：WireGuard / OpenVPN / IPsec 已内置，默认关闭，用时在 Web 开启
 - **端口镜像**（Web「网络 → 端口镜像」）：把源端口全部流量复制到指定监控口，供外接抓包机审计；默认关闭，支持 25.12 硬件镜像 / 24.10 软件镜像回退
-- **流量统计与连接排查**：`nlbwmon` + LuCI 页面按内网 IP / 协议统计上下行历史；`conntrack` 命令（`conntrack -L / -E / -S`）实时查看连接与事件
+- **流量统计与连接排查**：`nlbwmon` + LuCI 页面按内网 IP / 协议统计上下行历史；Web「网络 → 连接详情」按设备查看实时连接（目的地址、域名解析、端口、累计上下行、状态，自动刷新、可清除连接）；SSH 下 `conntrack -L / -E / -S` 也可用
 - **VLAN / 单臂路由**（802.1Q）、**PPPoE 拨号**
 - **中国本地化**：时区 CST-8、NTP 阿里+腾讯、国家码 CN
 - **双色电源灯**：红灯闪=正在联网，绿灯亮=外网正常，红灯常亮=断网
@@ -89,4 +100,7 @@
 - 想用快照：系统 → 备份与更新 → 先点「初始化基线」，再创建快照。
 - 配置改错想还原：系统 → 备份与更新 → 点「恢复出厂设置 / Perform reset」，确认后自动还原默认配置并重启（回到 `192.168.10.1`）。
 - 想抓包审计：网络 → 端口镜像 → 勾选「启用端口镜像」，源端口勾选 `WAN`（抓外网全部流量）或要监控的 LAN 口，监控口建议 `LAN3`，点「保存并应用」；监控口接抓包电脑用 Wireshark 抓包。不用时点「停止并恢复网络」。改动过网络设置或重启网络服务后，需要回该页重新点一次「保存并应用」。
-- 流量统计与连接排查：Web 里的 nlbwmon 页面按内网 IP / 协议看上下行流量（默认存内存盘，重启清零）；SSH 下可用 `conntrack -L` 看当前连接、`conntrack -E` 看事件流、`conntrack -S` 看统计。
+- 流量统计：Web 里的 nlbwmon 页面按内网 IP / 协议看上下行流量（默认存内存盘，重启清零）。
+- 连接详情与域名解析：网络 → 连接详情 → 选择设备，即可看该设备当前每条 TCP/UDP 连接的目的地址、域名、端口、累计上下行和状态，支持自动刷新与清除连接；域名来自 dnsmasq 查询日志的最近解析结果，默认编译后自动开启查询日志，若没显示域名先确认该设备刚做过 DNS 解析（CDN 同一 IP 多个域名只显示最近一个，IPv6/日志滚出缓冲区后显示 `-`）。SSH 下仍可用 `conntrack -L / -E / -S`。
+- 端口镜像：网络 → 端口镜像（fix36 已修正多选框错位）。
+- 恢复出厂：系统 → 备份与更新 → 「恢复出厂设置 / Perform reset」（fix36 已修复无效问题；会还原全部 `etc/config` 并重启回到 `192.168.10.1`）。

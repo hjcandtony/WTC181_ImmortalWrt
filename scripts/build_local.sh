@@ -40,7 +40,7 @@ cd openwrt
 # a fresh tag.
 BUILDTS=$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)
 BUILDDATE=${BUILDTS:0:8}
-CACHE_TAG="wtc181-${BUILDTS}-r35"
+CACHE_TAG="wtc181-${BUILDTS}-r36"
 LUCI_JS=feeds/luci/modules/luci-base/htdocs/luci-static/resources/luci.js
 [ -f "$LUCI_JS" ] || { echo "ERROR: luci.js source not found for cache-bust"; exit 1; }
 sed -i -E "s/setenv[.]resource_version[[:space:]]*=[[:space:]]*m\[2\];/setenv.resource_version = m[2] ? m[2] + '-$CACHE_TAG' : '$CACHE_TAG';/" "$LUCI_JS"
@@ -90,6 +90,23 @@ cp "$ROOT/patches/platform.sh" \
 grep -q 'tplink,wtc181' package/base-files/files/lib/upgrade/platform.sh \
   || { echo "ERROR: platform.sh patch missing wtc181"; exit 1; }
 cp -r "$ROOT/files/." files/
+# FIX36: snapshot the COMPLETE factory /etc/config (package defaults + files/
+# overlay) into /usr/share/wtc181-factory/etc/config by hooking prepare_rootfs.
+python3 - <<'PYEOF'
+p='include/rootfs.mk'
+s=open(p,encoding='utf-8').read()
+anchor="\t@mkdir -p $(1)/etc/rc.d\n"
+assert s.count(anchor)==1, 'prepare_rootfs anchor not found'
+hook=("\t@if [ -d '$(1)/usr/share/wtc181-factory' ]; then \\\n"
+      "\t\trm -rf '$(1)/usr/share/wtc181-factory/etc/config'; \\\n"
+      "\t\tmkdir -p '$(1)/usr/share/wtc181-factory/etc/config'; \\\n"
+      "\t\tcp -a '$(1)/etc/config/.' '$(1)/usr/share/wtc181-factory/etc/config/'; \\\n"
+      "\t\tls '$(1)/usr/share/wtc181-factory/etc/config' | wc -l; \\\n"
+      "\tfi\n")
+assert 'wtc181-factory' not in s
+open(p,'w',encoding='utf-8',newline='\n').write(s.replace(anchor, anchor+hook))
+PYEOF
+grep -q 'wtc181-factory' include/rootfs.mk || { echo "ERROR: rootfs.mk factory snapshot hook patch failed"; exit 1; }
 # FIX26: stamp this build's date / cache-bust tag into the image (written
 # AFTER the copy so the repo's placeholder files cannot win).
 printf '%s\n' "$BUILDDATE" > files/etc/wtc181-builddate
@@ -107,6 +124,9 @@ chmod +x files/usr/bin/wtc181-snapshot 2>/dev/null || true
 chmod +x files/www/cgi-bin/wtc181-smartwifi 2>/dev/null || true
 chmod +x files/usr/bin/wtc181-smartwifi 2>/dev/null || true
 chmod +x files/usr/bin/wtc181-factory-reset 2>/dev/null || true
+chmod +x files/www/cgi-bin/wtc181-factory-reset 2>/dev/null || true
+chmod +x files/www/cgi-bin/wtc181-index 2>/dev/null || true
+chmod +x files/www/cgi-bin/wtc181-conns 2>/dev/null || true
 # FIX34: port mirror CLI + CGI + init scripts must be executable.
 chmod +x files/usr/bin/wtc181-portmirror 2>/dev/null || true
 chmod +x files/www/cgi-bin/wtc181-portmirror 2>/dev/null || true
@@ -151,9 +171,9 @@ LAN_HEX=$(echo "$MACLAN" | tr -d ':' | sed 's/../& /g;s/ $//' | tr 'A-Z' 'a-z')
 sed -i "s/mac-address = \[00 0c 43 26 46 79\]/mac-address = [$LAN_HEX]/" "$DTS"
 grep -q "mac-address = \[${LAN_HEX}\]" "$DTS" \
   || { echo "ERROR: LAN MAC patch failed (gmac0 mac-address not updated)"; exit 1; }
-# FIX27: pristine factory config copy (after MAC substitution) for factory reset.
-mkdir -p files/usr/share/wtc181-factory/etc
-cp -a files/etc/config files/usr/share/wtc181-factory/etc/
+# FIX27/FIX36: marker dir; rootfs.mk hook above fills the complete factory
+# /etc/config snapshot after package configs + files/ overlay are in place.
+mkdir -p files/usr/share/wtc181-factory
 cp "$ROOT/config/$CFG" .config
 
 make defconfig

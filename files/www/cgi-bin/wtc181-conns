@@ -1,0 +1,170 @@
+#!/bin/sh
+# FIX36: JSON CGI backend for the self-developed LuCI "连接详情" page.
+# Reads the kernel conntrack table through `conntrack` (nf_conntrack_acct=1 is
+# enabled by /etc/init.d/wtc181-conntrack-acct) and returns per-connection
+# protocol / remote address / ports / state / cumulative bytes.
+#
+# Environment overrides (WTC_*) exist only for local testing with fixtures.
+CONNTRACK=${WTC_CONNTRACK:-/usr/sbin/conntrack}
+ACCT_FILE=${WTC_ACCT_FILE:-/proc/sys/net/netfilter/nf_conntrack_acct}
+LEASE_FILE=${WTC_LEASE_FILE:-/tmp/dhcp.leases}
+ARP_FILE=${WTC_ARP_FILE:-/proc/net/arp}
+
+printf 'Content-Type: application/json; charset=utf-8\n'
+printf 'Cache-Control: no-store\n\n'
+
+esc() {
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/ /g' | tr -d '\r\n'
+}
+
+urldecode() {
+  printf '%b' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/+/ /g' -e 's/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"
+}
+
+q="${QUERY_STRING:-}"
+param() {
+  urldecode "$(printf '%s' "$q" | tr '&' '\n' | sed -n "s/^$1=//p" | head -n1)"
+}
+
+valid_ip() {
+  printf '%s' "$1" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || return 1
+  printf '%s' "$1" | awk -F. '{for(i=1;i<=4;i++){ if($i+0<0 || $i+0>255) exit 1 }}'
+}
+
+json_fail() {
+  printf '{"ok":false,"msg":"%s"}\n' "$(esc "$1")"
+  exit 0
+}
+
+list_devices() {
+  {
+    if [ -r "$LEASE_FILE" ]; then
+      awk 'NF>=4 && $3 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print $3 "|" $2 "|" $4 }' "$LEASE_FILE"
+    fi
+    if [ -r "$ARP_FILE" ]; then
+      awk 'NR>1 && $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $4 ~ /^[0-9A-Fa-f:]{17}$/ { print $1 "|" $4 "|" }' "$ARP_FILE"
+    fi
+  } | awk -F'|' '
+    function jesc(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); gsub(/\t/, " ", s); return s }
+    {
+      ip=$1; mac=toupper($2); host=$3;
+      if (host == "*") host="";
+      if (ip in seen) {
+        if (macs[ip] == "" && mac != "") macs[ip]=mac;
+        if (hosts[ip] == "" && host != "") hosts[ip]=host;
+      } else {
+        seen[ip]=1; order[++n]=ip; macs[ip]=mac; hosts[ip]=host;
+      }
+    }
+    END {
+      printf "{\"ok\":true,\"items\":["
+      for (i=1; i<=n; i++) {
+        ip=order[i];
+        printf "%s{\"ip\":\"%s\",\"mac\":\"%s\",\"host\":\"%s\"}", (i>1?",":""), jesc(ip), jesc(macs[ip]), jesc(hosts[ip])
+      }
+      printf "]}\n"
+    }'
+}
+
+action=$(param action)
+
+case "$action" in
+  status)
+    BIN=0; [ -x "$CONNTRACK" ] && BIN=1
+    ACCT=0
+    if [ -r "$ACCT_FILE" ] && [ "$(cat "$ACCT_FILE" 2>/dev/null | tr -d ' \r\n')" = "1" ]; then ACCT=1; fi
+    DNSLOG=0
+    [ "$(uci -q get dhcp.@dnsmasq[0].logqueries 2>/dev/null)" = "1" ] && DNSLOG=1
+    CNT=-1
+    if [ "$BIN" = "1" ]; then
+      CNT=$("$CONNTRACK" -C 2>/dev/null | tr -d ' \r\n')
+      case "$CNT" in ''|*[!0-9]*) CNT=-1;; esac
+    fi
+    printf '{"ok":true,"binary":%s,"acct":%s,"dnslog":%s,"count":%s}\n' "$BIN" "$ACCT" "$DNSLOG" "$CNT"
+    ;;
+
+  devices)
+    list_devices
+    ;;
+
+  list)
+    ip=$(param ip)
+    valid_ip "$ip" || json_fail 'invalid ip address'
+    [ -x "$CONNTRACK" ] || json_fail 'conntrack command not found'
+    # FIX36: build an IP -> domain map from dnsmasq's query log (reply/cached
+    # lines). Recent answers are kept by logd's ring buffer; entries older
+    # than the buffer are simply shown as "-". No extra daemon or outbound
+    # lookup is needed.
+    DNSMAP=/tmp/wtc181-conns-dns.$$.tmp
+    {
+      if [ -n "${WTC_DNS_LOG_FILE:-}" ] && [ -r "$WTC_DNS_LOG_FILE" ]; then
+        cat "$WTC_DNS_LOG_FILE"
+      else
+        logread -e dnsmasq 2>/dev/null
+      fi
+    } | awk '
+      /dnsmasq\[[0-9]+\]: / {
+        sub(/^.*dnsmasq\[[0-9]+\]: /, "");
+        # Support both "reply <domain> is <ip>" and the extra-id format
+        # "<id> <client>/<port> reply <domain> is <ip>".
+        i=1; while (i<=NF && $i!="reply" && $i!="cached") i++;
+        if (i+3 <= NF && $(i+2) == "is" && $(i+3) ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) {
+          dom=$(i+1); sub(/\.$/, "", dom);
+          gsub(/\\/, "\\\\", dom); gsub(/"/, "\\\"", dom);
+          if (dom != "" && dom !~ /</) print $(i+3) "\t" dom;
+        }
+      }' > "$DNSMAP" 2>/dev/null
+    printf '0.0.0.0\t-\n' >> "$DNSMAP"
+    CTMAP=/tmp/wtc181-conns-ct.$$.tmp
+    "$CONNTRACK" -L -s "$ip" > "$CTMAP" 2>/dev/null || true
+    awk -v ip="$ip" -v dnsfile="$DNSMAP" '
+      BEGIN { n=0 }
+      function num(v) { return (v ~ /^[0-9]+$/) ? v : "0" }
+      FILENAME == dnsfile {
+        if ($1 != "0.0.0.0") dom[$1]=$2;
+        next;
+      }
+      $1 != "tcp" && $1 != "udp" { next }
+      {
+        proto=$1; st=""; idx=0;
+        for (i=2; i<=NF; i++) { if ($i ~ /^src=/) { idx=i; break } }
+        if (!idx || idx+5 > NF) next;
+        if (proto == "tcp" && idx > 2) st=$(idx-1);
+        src=substr($idx, 5); dst=substr($(idx+1), 5);
+        sport=substr($(idx+2), 7); dport=substr($(idx+3), 7);
+        up_p=num(substr($(idx+4), 9)); up_b=num(substr($(idx+5), 7));
+        dn_p="0"; dn_b="0";
+        if ($(idx+10) ~ /^packets=/ && $(idx+11) ~ /^bytes=/) {
+          dn_p=num(substr($(idx+10), 9)); dn_b=num(substr($(idx+11), 7));
+        }
+        if (st == "") st = (index($0, "[UNREPLIED]") > 0) ? "UNREPLIED" : "CONNECTED";
+        if (src !~ /^[0-9A-Fa-f:.]+$/ || dst !~ /^[0-9A-Fa-f:.]+$/) next;
+        if (sport !~ /^[0-9]+$/) sport="0";
+        if (dport !~ /^[0-9]+$/) dport="0";
+        if (st !~ /^[A-Z_]+$/) st="UNKNOWN";
+        d = (dst in dom) ? dom[dst] : "-";
+        items[++n] = sprintf("{\"proto\":\"%s\",\"state\":\"%s\",\"src\":\"%s\",\"sport\":\"%s\",\"dst\":\"%s\",\"domain\":\"%s\",\"dport\":\"%s\",\"up\":%s,\"down\":%s,\"up_pkts\":%s,\"down_pkts\":%s}", proto, st, src, sport, dst, d, dport, up_b, dn_b, up_p, dn_p);
+      }
+      END {
+        printf "{\"ok\":true,\"ip\":\"%s\",\"total\":%d,\"items\":[", ip, n;
+        for (i=1; i<=n; i++) printf "%s%s", (i>1?",":""), items[i];
+        printf "]}\n";
+      }' "$DNSMAP" "$CTMAP" 2>/dev/null
+    rm -f "$DNSMAP" "$CTMAP"
+    ;;
+
+  clear)
+    ip=$(param ip)
+    valid_ip "$ip" || json_fail 'invalid ip address'
+    [ -x "$CONNTRACK" ] || json_fail 'conntrack command not found'
+    if "$CONNTRACK" -D -s "$ip" >/dev/null 2>&1; then
+      printf '{"ok":true,"msg":"已清除该设备的当前连接"}\n'
+    else
+      json_fail 'clear failed'
+    fi
+    ;;
+
+  *)
+    json_fail 'unknown action'
+    ;;
+esac
