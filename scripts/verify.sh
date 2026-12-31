@@ -92,6 +92,9 @@ grep -q 'action=list' "$ROOTFS_LOCAL/www/luci-static/resources/view/network/conn
   || { echo "ERROR: connection details LuCI view missing API call"; exit 1; }
 grep -q 'dnsmasq' "$ROOTFS_LOCAL/www/cgi-bin/wtc181-conns" \
   || { echo "ERROR: connection details CGI lacks dnsmasq domain mapping"; exit 1; }
+grep -q 'Status: 302 Found' "$ROOTFS_LOCAL/www/cgi-bin/wtc181-index" \
+  && grep -q 'Location: /cgi-bin/luci/' "$ROOTFS_LOCAL/www/cgi-bin/wtc181-index" \
+  || { echo "ERROR: index CGI wrong content (expected 302 redirect to /cgi-bin/luci/)"; exit 1; }
 grep -q 'Cache-Control: no-store' "$ROOTFS_LOCAL/www/cgi-bin/wtc181-index" \
   || { echo "ERROR: index CGI lacks no-store Cache-Control"; exit 1; }
 grep -q 'logqueries' "$ROOTFS_LOCAL/etc/init.d/wtc181-version" \
@@ -140,7 +143,7 @@ done
 [ -f "$ROOTFS_LOCAL/etc/init.d/nlbwmon" ] \
   || { echo "ERROR: compiled rootfs lacks /etc/init.d/nlbwmon"; exit 1; }
 CACHE_TAG_B=$(cat "$ROOTFS_LOCAL/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r36-(r3g|wtc181mod)$' \
+echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r37-(r3g|wtc181mod)$' \
   || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B')"; exit 1; }
 grep -q "$CACHE_TAG_B" "$ROOTFS_LOCAL/www/luci-static/resources/luci.js" \
   || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B"; exit 1; }

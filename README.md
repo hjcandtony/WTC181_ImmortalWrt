@@ -1,5 +1,9 @@
-# WTC181 定制固件（ImmortalWrt）— fix36
+# WTC181 定制固件（ImmortalWrt）— fix37
 
+> fix37 修正（fix36 编译成功但 Verify artifacts 误报）：
+> - fix36 的 `Verify artifacts` 用 `grep 'wtc181-index'` 去匹配 `/www/cgi-bin/wtc181-index` 的文件内容，但该 CGI 内容只有 302 跳转头和 `/cgi-bin/luci/`，并不含 `wtc181-index` 字样，于是误报 `ERROR: index CGI wrong content`（固件本身已编译完成）。现改为校验 `Status: 302 Found` 与 `Location: /cgi-bin/luci/` 两行真实内容；`scripts/verify.sh` 同步加入同一校验。
+> - 缓存标记升为 `wtc181-<构建时间戳>-r37-<r3g|wtc181mod>`；功能与 fix36 完全一致（端口镜像错位修复、恢复出厂修复、根路径 no-store 跳转、连接详情 + 域名解析）。
+>
 > fix36 变更（修 bug + 新增自研连接详情/域名解析）：
 > - **修复端口镜像页面错位**：`网络 → 端口镜像`「源端口（可多选）」的 WAN/LAN1/LAN2/LAN3 复选框被 Argon 主题的 label 样式挤到第二行并与下一行重叠；改为不依赖 `<label>` 的弹性布局并加内联优先级，四个端口一行对齐显示。
 > - **修复恢复出厂设置无效**：
