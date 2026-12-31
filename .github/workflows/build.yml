@@ -228,7 +228,7 @@ jobs:
           BUILDDATE=${BUILDTS:0:8}
           # FIX33: cache tag and system version both carry the Breed layout so
           # firmware built for 小米r3g and wtc181魔改 are distinguishable.
-          CACHE_TAG="wtc181-${BUILDTS}-r33-${BREED_SUFFIX}"
+          CACHE_TAG="wtc181-${BUILDTS}-r34-${BREED_SUFFIX}"
           mkdir -p openwrt/files/etc
           printf '%s\n' "$CACHE_TAG" > openwrt/files/etc/wtc181-buildtag
           printf '%s\n' "$BUILDDATE" > openwrt/files/etc/wtc181-builddate
@@ -273,6 +273,23 @@ jobs:
           chmod +x openwrt/files/www/cgi-bin/wtc181-smartwifi 2>/dev/null || true
           chmod +x openwrt/files/usr/bin/wtc181-smartwifi 2>/dev/null || true
           chmod +x openwrt/files/usr/bin/wtc181-factory-reset 2>/dev/null || true
+          # FIX34: port mirror CLI + CGI + init scripts must be executable,
+          # otherwise the Web page / boot restore silently fails.
+          chmod +x openwrt/files/usr/bin/wtc181-portmirror 2>/dev/null || true
+          chmod +x openwrt/files/www/cgi-bin/wtc181-portmirror 2>/dev/null || true
+          chmod +x openwrt/files/etc/init.d/wtc181-portmirror 2>/dev/null || true
+          chmod +x openwrt/files/etc/init.d/wtc181-conntrack-acct 2>/dev/null || true
+          for f in \
+            files/usr/bin/wtc181-portmirror \
+            files/www/cgi-bin/wtc181-portmirror \
+            files/etc/init.d/wtc181-portmirror \
+            files/etc/init.d/wtc181-conntrack-acct \
+            files/etc/config/wtc181-portmirror \
+            files/www/luci-static/resources/view/network/portmirror.js \
+            files/usr/share/luci/menu.d/wtc181-portmirror.json \
+            files/usr/share/rpcd/acl.d/wtc181-portmirror.json; do
+            [ -f "$f" ] || { echo "ERROR: FIX34 file missing from repo: $f"; exit 1; }
+          done
           for f in files/etc/init.d/wtc181-netled files/usr/bin/wtc181-netled; do
             [ -f "$f" ] || { echo "ERROR: missing $f"; exit 1; }
           done
@@ -382,13 +399,24 @@ jobs:
             CONFIG_PACKAGE_ubi-utils=y \
             CONFIG_PACKAGE_kmod-zram=y \
             CONFIG_PACKAGE_zram-swap=y \
-            CONFIG_PACKAGE_luci-app-passwall=y \
-            CONFIG_PACKAGE_ip-full=y \
-            CONFIG_PACKAGE_kmod-nft-socket=y \
-            CONFIG_PACKAGE_kmod-nft-tproxy=y; do
+            CONFIG_PACKAGE_tc-full=y \
+            CONFIG_PACKAGE_kmod-sched-core=y \
+            CONFIG_PACKAGE_nlbwmon=y \
+            CONFIG_PACKAGE_luci-app-nlbwmon=y \
+            CONFIG_PACKAGE_conntrack=y \
+            CONFIG_PACKAGE_ip-tiny=y; do
             # FIX28: $sym already includes "=y" - use exact whole-line match.
             grep -qFx "$sym" .config \
               || { echo "ERROR: stable release $RELVER lost required feature $sym"; exit 1; }
+          done
+          # FIX34: PassWall (and its ip-full/tproxy stack) was removed on purpose.
+          for sym in \
+            CONFIG_PACKAGE_luci-app-passwall=y \
+            CONFIG_PACKAGE_ip-full=y; do
+            if grep -qFx "$sym" .config; then
+              echo "ERROR: removed PassWall dependency is still enabled: $sym"
+              exit 1
+            fi
           done
           # FIX31: busybox mkswap/swapon -d/-p/swapoff come from upstream
           # Config-defaults.in (BUSYBOX_CUSTOM is n, so CONFIG_BUSYBOX_CONFIG_*
@@ -504,6 +532,14 @@ jobs:
             etc/init.d/wtc181-version \
             etc/wtc181-builddate \
             etc/wtc181-buildtag \
+            usr/bin/wtc181-portmirror \
+            www/cgi-bin/wtc181-portmirror \
+            etc/config/wtc181-portmirror \
+            etc/init.d/wtc181-portmirror \
+            etc/init.d/wtc181-conntrack-acct \
+            www/luci-static/resources/view/network/portmirror.js \
+            usr/share/luci/menu.d/wtc181-portmirror.json \
+            usr/share/rpcd/acl.d/wtc181-portmirror.json \
             etc/wtc181-breed \
             etc/sysctl.conf; do
             [ -f "$ROOTFS/$f" ] || { echo "ERROR: $f MISSING from compiled rootfs - refusing to pack stale image"; exit 1; }
@@ -511,8 +547,8 @@ jobs:
           grep -q 'tplink,wtc181' "$ROOTFS/lib/upgrade/platform.sh" \
             || { echo "ERROR: compiled platform.sh has NO wtc181 upgrade branch - upgrade would be broken"; exit 1; }
           CACHE_TAG_B=$(cat "$ROOTFS/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r33-(r3g|wtc181mod)$' \
-            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r33-<layout>"; exit 1; }
+          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r34-(r3g|wtc181mod)$' \
+            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r34-<layout>"; exit 1; }
           echo "$CACHE_TAG_B" | grep -q -- "-${BREED_SUFFIX}$" \
             || { echo "ERROR: /etc/wtc181-buildtag layout '$CACHE_TAG_B' != selected '$BREED_LAYOUT'"; exit 1; }
           [ "$(cat "$ROOTFS/etc/wtc181-breed" 2>/dev/null | tr -d ' \r\n')" = "$BREED_LAYOUT" ] \
@@ -539,21 +575,52 @@ jobs:
             || { echo "ERROR: compiled flash.js has no factory-reset button"; exit 1; }
           grep -q 'vm.min_free_kbytes=8192' "$ROOTFS/etc/sysctl.conf" \
             || { echo "ERROR: compiled sysctl.conf lacks vm.min_free_kbytes=8192"; exit 1; }
-          # FIX30: zram + PassWall must really be in the compiled rootfs
+          # FIX34: zram stays; PassWall is gone; port mirror + nlbwmon + conntrack must be real
           [ -f "$ROOTFS/etc/init.d/zram" ] \
             || { echo "ERROR: compiled rootfs lacks /etc/init.d/zram (zram-swap)"; exit 1; }
-          [ -f "$ROOTFS/etc/init.d/passwall" ] \
-            || { echo "ERROR: compiled rootfs lacks /etc/init.d/passwall"; exit 1; }
           find "$ROOTFS/lib/modules" -name 'zram.ko' -print -quit | grep -q . \
             || { echo "ERROR: compiled rootfs lacks zram.ko kernel module"; exit 1; }
-          find "$ROOTFS/lib/modules" -name 'nft_tproxy.ko' -print -quit | grep -q . \
-            || { echo "ERROR: compiled rootfs lacks nft_tproxy.ko (PassWall dependency)"; exit 1; }
           grep -q 'vm.swappiness=30' "$ROOTFS/etc/sysctl.conf" \
             || { echo "ERROR: compiled sysctl.conf lacks vm.swappiness=30"; exit 1; }
           grep -q "zram_size_mb='32'" "$ROOTFS/etc/uci-defaults/98-wtc181-defaults" \
             || { echo "ERROR: compiled 98-wtc181-defaults lacks zram defaults"; exit 1; }
-          grep -q 'passwall' "$ROOTFS/etc/uci-defaults/99-vpn-default-off" \
-            || { echo "ERROR: compiled 99-vpn-default-off does not disable passwall by default"; exit 1; }
+          if find "$ROOTFS" -iname '*passwall*' -print -quit | grep -q .; then
+            echo "ERROR: PassWall files are still present in compiled rootfs"; exit 1
+          fi
+          for f in \
+            usr/bin/wtc181-portmirror \
+            www/cgi-bin/wtc181-portmirror \
+            etc/init.d/wtc181-portmirror \
+            etc/init.d/wtc181-conntrack-acct; do
+            [ -x "$ROOTFS/$f" ] \
+              || { echo "ERROR: compiled rootfs lacks executable $f"; exit 1; }
+          done
+          grep -q "option enabled '0'" "$ROOTFS/etc/config/wtc181-portmirror" \
+            || { echo "ERROR: port mirror default config must start disabled"; exit 1; }
+          grep -q 'matchall' "$ROOTFS/usr/bin/wtc181-portmirror" \
+            && grep -q 'mirred egress mirror' "$ROOTFS/usr/bin/wtc181-portmirror" \
+            || { echo "ERROR: portmirror CLI lacks tc matchall/mirred rules"; exit 1; }
+          grep -q 'admin/network/portmirror' "$ROOTFS/usr/share/luci/menu.d/wtc181-portmirror.json" \
+            || { echo "ERROR: port mirror LuCI menu entry missing"; exit 1; }
+          grep -q 'action=status' "$ROOTFS/www/luci-static/resources/view/network/portmirror.js" \
+            || { echo "ERROR: port mirror LuCI view missing API call"; exit 1; }
+          grep -q 'wtc181-portmirror' "$ROOTFS/etc/uci-defaults/98-wtc181-defaults" \
+            || { echo "ERROR: 98-wtc181-defaults does not enable wtc181-portmirror"; exit 1; }
+          for m in sch_ingress.ko cls_matchall.ko act_mirred.ko nf_conntrack_netlink.ko; do
+            find "$ROOTFS/lib/modules" -name "$m" -print -quit | grep -q . \
+              || { echo "ERROR: compiled rootfs lacks $m kernel module"; exit 1; }
+          done
+          for b in usr/libexec/tc-full/tc usr/sbin/nlbwmon usr/sbin/conntrack; do
+            [ -x "$ROOTFS/$b" ] \
+              || { echo "ERROR: compiled rootfs lacks $b"; exit 1; }
+          done
+          [ -f "$ROOTFS/etc/init.d/nlbwmon" ] \
+            || { echo "ERROR: compiled rootfs lacks /etc/init.d/nlbwmon"; exit 1; }
+          [ -f "$ROOTFS/etc/config/nlbwmon" ] \
+            || { echo "ERROR: compiled rootfs lacks /etc/config/nlbwmon"; exit 1; }
+          find "$ROOTFS/usr/share/luci/menu.d" "$ROOTFS/www/luci-static" "$ROOTFS/usr/lib/lua" \
+            -iname '*nlbwmon*' -print -quit 2>/dev/null | grep -q . \
+            || { echo "ERROR: luci-app-nlbwmon files missing from compiled rootfs"; exit 1; }
           grep -q "compat_version='1.1'" "$ROOTFS/etc/uci-defaults/98-wtc181-defaults" \
             || { echo "ERROR: running-system compat_version not pinned to 1.1 - upgrade may be blocked"; exit 1; }
           BUILDDATE_B=$(cat "$ROOTFS/etc/wtc181-builddate" 2>/dev/null | tr -d ' \r\n')
