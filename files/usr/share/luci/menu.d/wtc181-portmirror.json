@@ -1,0 +1,13 @@
+{
+	"admin/network/portmirror": {
+		"title": "端口镜像",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "network/portmirror"
+		},
+		"depends": {
+			"acl": [ "wtc181-portmirror" ]
+		}
+	}
+}

@@ -1,0 +1,255 @@
+#!/bin/sh
+# FIX34: WTC181 switch port mirroring (MT7530 DSA + tc clsact / mirred).
+# Mirrors ALL traffic of selected physical ports to ONE monitor port.
+# Uses hardware offload (skip_sw) when the kernel supports it (Linux 6.12);
+# falls back to software mirroring automatically when it does not (6.6).
+#
+# CLI:
+#   wtc181-portmirror status
+#   wtc181-portmirror apply <enabled 0|1> <source csv> <target> <direction>
+#   wtc181-portmirror stop
+#   wtc181-portmirror apply-current      (boot: re-apply saved config)
+#   wtc181-portmirror stop-runtime       (boot: remove rules, restore bridge)
+CFG=wtc181-portmirror
+STATE="${WTC_STATE:-/var/run/wtc181-portmirror.state}"
+NETDIR="${WTC_NETDIR:-/sys/class/net}"
+ALL_PORTS="wan lan1 lan2 lan3"
+LAN_PORTS="lan1 lan2 lan3"
+if [ -n "$WTC_TC" ]; then TC="$WTC_TC"; else TC=$(command -v tc 2>/dev/null || echo /sbin/tc); fi
+
+json_escape() {
+	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'
+}
+
+result() {
+	printf '{"ok":%s,"msg":"%s"}\n' "$1" "$(json_escape "$2")"
+}
+
+fail() {
+	result false "$1"
+	exit 1
+}
+
+cfg_get() {
+	uci -q get "$CFG.main.$1" 2>/dev/null || printf '%s' "$2"
+}
+
+normalize_sources() {
+	local raw s out="" seen=" "
+	raw=$(printf '%s' "$1" | tr ',' ' ')
+	for s in $raw; do
+		case " $ALL_PORTS " in
+			*" $s "*) ;;
+			*) return 1 ;;
+		esac
+		case "$seen" in
+			*" $s "*) continue ;;
+		esac
+		seen="$seen$s "
+		out="${out:+$out }$s"
+	done
+	[ -n "$out" ] || return 1
+	printf '%s' "$out"
+}
+
+save_cfg() {
+	uci -q get "$CFG.main" >/dev/null 2>&1 || uci set "$CFG.main=portmirror" >/dev/null 2>&1
+	uci set "$CFG.main.enabled=$1" >/dev/null 2>&1
+	uci set "$CFG.main.source=$2" >/dev/null 2>&1
+	uci set "$CFG.main.target=$3" >/dev/null 2>&1
+	uci set "$CFG.main.direction=$4" >/dev/null 2>&1
+	uci commit "$CFG" >/dev/null 2>&1
+}
+
+# Remove all tc mirror rules and put the monitor port back into its bridge.
+runtime_stop() {
+	local p
+	for p in $ALL_PORTS; do
+		[ -d "$NETDIR/$p" ] || continue
+		"$TC" qdisc del dev "$p" clsact >/dev/null 2>&1
+	done
+	if [ -f "$STATE" ]; then
+		. "$STATE"
+		if [ -n "$MIRROR_TARGET" ] && [ -d "$NETDIR/$MIRROR_TARGET" ] && \
+		   [ -n "$MIRROR_MASTER" ] && [ -d "$NETDIR/$MIRROR_MASTER" ]; then
+			if [ ! -e "$NETDIR/$MIRROR_TARGET/master" ]; then
+				ip link set dev "$MIRROR_TARGET" master "$MIRROR_MASTER" >/dev/null 2>&1 || true
+			fi
+		fi
+		rm -f "$STATE"
+	fi
+	unset MIRROR_TARGET MIRROR_MASTER MIRROR_MODE MIRROR_SOURCE MIRROR_DIRECTION
+	return 0
+}
+
+# Apply runtime rules: source ports -> target port. On any failure rolls back.
+runtime_apply() {
+	local src="$1" tgt="$2" dir="$3"
+	local s d dirs master mode="" sw=0 rc
+
+	[ -d "$NETDIR/$tgt" ] || { result false "监控端口 $tgt 不存在"; return 1; }
+	for s in $src; do
+		[ -d "$NETDIR/$s" ] || { result false "源端口 $s 不存在"; return 1; }
+	done
+	case "$dir" in
+		both) dirs="ingress egress" ;;
+		rx)   dirs="ingress" ;;
+		tx)   dirs="egress" ;;
+		*) result false "无效的方向 $dir"; return 1 ;;
+	esac
+	[ -x "$TC" ] || { result false "缺少 tc 工具 ($TC)"; return 1; }
+
+	runtime_stop
+	modprobe sch_ingress >/dev/null 2>&1 || true
+	modprobe cls_matchall >/dev/null 2>&1 || true
+	modprobe act_mirred >/dev/null 2>&1 || true
+
+	# Monitor port must not stay in br-lan (otherwise mirrored frames loop
+	# back into the bridge). Remember its master so stop can restore it.
+	master=""
+	if [ -e "$NETDIR/$tgt/master" ]; then
+		master=$(basename "$(readlink -f "$NETDIR/$tgt/master" 2>/dev/null)")
+		[ -n "$master" ] || master="br-lan"
+		ip link set dev "$tgt" nomaster >/dev/null 2>&1 || {
+			result false "无法把 $tgt 从 $master 移出"
+			return 1
+		}
+	fi
+	ip link set dev "$tgt" up >/dev/null 2>&1 || true
+	printf 'MIRROR_TARGET=%s\nMIRROR_MASTER=%s\n' "$tgt" "$master" > "$STATE"
+
+	for s in $src; do
+		"$TC" qdisc add dev "$s" clsact >/dev/null 2>&1 || \
+			"$TC" qdisc replace dev "$s" clsact >/dev/null 2>&1
+		for d in $dirs; do
+			rc=1
+			if [ "$sw" = 0 ]; then
+				if "$TC" filter add dev "$s" $d matchall skip_sw \
+					action mirred egress mirror dev "$tgt" >/dev/null 2>&1; then
+					rc=0
+					mode="hardware"
+				fi
+			fi
+			if [ "$rc" != 0 ]; then
+				if "$TC" filter add dev "$s" $d matchall \
+					action mirred egress mirror dev "$tgt" >/dev/null 2>&1; then
+					rc=0
+					sw=1
+					mode="software"
+				fi
+			fi
+			if [ "$rc" != 0 ]; then
+				runtime_stop
+				result false "在 $s 的 $d 方向添加镜像规则失败"
+				return 1
+			fi
+		done
+	done
+
+	printf 'MIRROR_TARGET=%s\nMIRROR_MASTER=%s\nMIRROR_MODE=%s\nMIRROR_SOURCE="%s"\nMIRROR_DIRECTION=%s\n' \
+		"$tgt" "$master" "$mode" "$src" "$dir" > "$STATE"
+	result true "端口镜像已开启（${mode}）：${src} -> ${tgt}（${dir}）"
+	return 0
+}
+
+cmd_set() {
+	local en="$1" raw="$2" tgt="$3" dir="$4" src
+
+	case "$en" in 0|1) ;; *) fail "无效的启用状态" ;; esac
+	case "$dir" in both|rx|tx) ;; *) fail "无效的方向" ;; esac
+	case " $LAN_PORTS " in
+		*" $tgt "*) ;;
+		*) fail "监控端口只能是 $LAN_PORTS" ;;
+	esac
+	if ! src=$(normalize_sources "$raw"); then
+		if [ "$en" = 1 ]; then fail "请至少选择一个有效源端口（$ALL_PORTS）"; fi
+		src=$(normalize_sources "$(cfg_get source wan)") || src="wan"
+	fi
+	case " $src " in
+		*" $tgt "*) fail "监控端口不能同时作为源端口" ;;
+	esac
+
+	if [ "$en" = 1 ]; then
+		if runtime_apply "$src" "$tgt" "$dir"; then
+			save_cfg 1 "$src" "$tgt" "$dir"
+			return 0
+		fi
+		# Failed: keep the chosen fields but leave mirroring disabled so
+		# the next boot does not retry a broken configuration.
+		save_cfg 0 "$src" "$tgt" "$dir"
+		return 1
+	fi
+	save_cfg 0 "$src" "$tgt" "$dir"
+	runtime_stop
+	result true "端口镜像已关闭（设置已保存）"
+}
+
+cmd_stop() {
+	local src tgt dir
+	src=$(normalize_sources "$(cfg_get source wan)") || src="wan"
+	tgt=$(cfg_get target lan3)
+	dir=$(cfg_get direction both)
+	save_cfg 0 "$src" "$tgt" "$dir"
+	runtime_stop
+	result true "端口镜像已停止，监控口已恢复"
+}
+
+cmd_apply_current() {
+	local en src tgt dir
+	en=$(cfg_get enabled 0)
+	src=$(cfg_get source wan)
+	tgt=$(cfg_get target lan3)
+	dir=$(cfg_get direction both)
+	if [ "$en" != "1" ]; then
+		runtime_stop
+		result true "端口镜像未启用"
+		return 0
+	fi
+	if ! src=$(normalize_sources "$src"); then
+		runtime_stop
+		result false "配置的源端口无效"
+		return 1
+	fi
+	case " $LAN_PORTS " in
+		*" $tgt "*) ;;
+		*) runtime_stop; result false "配置的监控端口无效"; return 1 ;;
+	esac
+	case " $src " in
+		*" $tgt "*) runtime_stop; result false "监控端口不能同时是源端口"; return 1 ;;
+	esac
+	runtime_apply "$src" "$tgt" "$dir" || return 1
+}
+
+cmd_status() {
+	local en src tgt dir active=0 mode="" atgt="" asrc="" adir=""
+	en=$(cfg_get enabled 0)
+	[ "$en" = 1 ] || en=0
+	src=$(cfg_get source wan)
+	tgt=$(cfg_get target lan3)
+	dir=$(cfg_get direction both)
+	if [ -f "$STATE" ]; then
+		active=1
+		. "$STATE"
+		mode="${MIRROR_MODE:-}"
+		atgt="${MIRROR_TARGET:-}"
+		asrc="${MIRROR_SOURCE:-}"
+		adir="${MIRROR_DIRECTION:-}"
+	fi
+	printf '{"ok":true,"enabled":%s,"source":"%s","target":"%s","direction":"%s","active":%s,"mode":"%s","active_target":"%s","active_source":"%s","active_direction":"%s"}\n' \
+		"$en" "$(json_escape "$src")" "$(json_escape "$tgt")" "$(json_escape "$dir")" \
+		"$active" "$(json_escape "$mode")" "$(json_escape "$atgt")" \
+		"$(json_escape "$asrc")" "$(json_escape "$adir")"
+}
+
+case "$1" in
+	status) cmd_status ;;
+	apply)
+		shift
+		[ $# -ge 4 ] || fail "用法: apply <enabled> <source> <target> <direction>"
+		cmd_set "$1" "$2" "$3" "$4"
+		;;
+	stop) cmd_stop ;;
+	apply-current) cmd_apply_current ;;
+	stop-runtime) runtime_stop; result true "port mirror stopped" ;;
+	*) fail "用法: $0 {status|apply|stop|apply-current|stop-runtime}" ;;
+esac

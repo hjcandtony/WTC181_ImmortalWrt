@@ -1,0 +1,39 @@
+#!/bin/sh
+# FIX34: JSON CGI wrapper for the WTC181 port mirror LuCI page.
+BIN=/usr/bin/wtc181-portmirror
+
+printf 'Content-Type: application/json; charset=utf-8\n\n'
+
+esc(){
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'
+}
+
+urldecode(){
+  printf '%b' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/+/ /g' -e 's/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"
+}
+
+q="${QUERY_STRING:-}"
+param(){
+  urldecode "$(printf '%s' "$q" | tr '&' '\n' | sed -n "s/^$1=//p" | head -n1)"
+}
+
+result(){
+  printf '{"ok":%s,"msg":"%s"}\n' "$1" "$(esc "$2")"
+}
+
+action=$(param action)
+
+case "$action" in
+  status)
+    "$BIN" status
+    ;;
+  apply)
+    "$BIN" apply "$(param enabled)" "$(param source)" "$(param target)" "$(param direction)"
+    ;;
+  stop)
+    "$BIN" stop
+    ;;
+  *)
+    result false 'unknown action'
+    ;;
+esac

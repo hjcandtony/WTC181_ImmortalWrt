@@ -50,9 +50,16 @@ for f in \
   etc/init.d/wtc181-version \
   etc/wtc181-builddate \
   etc/wtc181-buildtag \
+  etc/config/wtc181-portmirror \
+  etc/init.d/wtc181-portmirror \
+  etc/init.d/wtc181-conntrack-acct \
+  usr/bin/wtc181-portmirror \
+  www/cgi-bin/wtc181-portmirror \
+  www/luci-static/resources/view/network/portmirror.js \
+  usr/share/luci/menu.d/wtc181-portmirror.json \
+  usr/share/rpcd/acl.d/wtc181-portmirror.json \
   etc/sysctl.conf \
-  etc/init.d/zram \
-  etc/init.d/passwall; do
+  etc/init.d/zram; do
   [ -f "$ROOTFS_LOCAL/$f" ] || { echo "ERROR: $f missing from compiled rootfs"; exit 1; }
 done
 grep -q 'tplink,wtc181' "$ROOTFS_LOCAL/lib/upgrade/platform.sh" \
@@ -73,14 +80,38 @@ grep -q 'vm.swappiness=30' "$ROOTFS_LOCAL/etc/sysctl.conf" \
   || { echo "ERROR: sysctl.conf in compiled rootfs lacks vm.swappiness=30"; exit 1; }
 grep -q "zram_size_mb='32'" "$ROOTFS_LOCAL/etc/uci-defaults/98-wtc181-defaults" \
   || { echo "ERROR: compiled 98-wtc181-defaults lacks zram defaults"; exit 1; }
-grep -q 'passwall' "$ROOTFS_LOCAL/etc/uci-defaults/99-vpn-default-off" \
-  || { echo "ERROR: compiled 99-vpn-default-off does not disable passwall by default"; exit 1; }
+if find "$ROOTFS_LOCAL" -iname '*passwall*' -print -quit | grep -q .; then
+  echo "ERROR: PassWall files are still present in compiled rootfs"; exit 1
+fi
 find "$ROOTFS_LOCAL/lib/modules" -name 'zram.ko' -print -quit | grep -q . \
   || { echo "ERROR: compiled rootfs lacks zram.ko kernel module"; exit 1; }
-find "$ROOTFS_LOCAL/lib/modules" -name 'nft_tproxy.ko' -print -quit | grep -q . \
-  || { echo "ERROR: compiled rootfs lacks nft_tproxy.ko (PassWall dependency)"; exit 1; }
+for f in \
+  usr/bin/wtc181-portmirror \
+  www/cgi-bin/wtc181-portmirror \
+  etc/init.d/wtc181-portmirror \
+  etc/init.d/wtc181-conntrack-acct; do
+  [ -x "$ROOTFS_LOCAL/$f" ] || { echo "ERROR: compiled rootfs lacks executable $f"; exit 1; }
+done
+grep -q "option enabled '0'" "$ROOTFS_LOCAL/etc/config/wtc181-portmirror" \
+  || { echo "ERROR: port mirror default config must start disabled"; exit 1; }
+grep -q 'matchall' "$ROOTFS_LOCAL/usr/bin/wtc181-portmirror" \
+  && grep -q 'mirred egress mirror' "$ROOTFS_LOCAL/usr/bin/wtc181-portmirror" \
+  || { echo "ERROR: portmirror CLI lacks tc matchall/mirred rules"; exit 1; }
+grep -q 'admin/network/portmirror' "$ROOTFS_LOCAL/usr/share/luci/menu.d/wtc181-portmirror.json" \
+  || { echo "ERROR: port mirror LuCI menu entry missing"; exit 1; }
+grep -q 'wtc181-portmirror' "$ROOTFS_LOCAL/etc/uci-defaults/98-wtc181-defaults" \
+  || { echo "ERROR: 98-wtc181-defaults does not enable wtc181-portmirror"; exit 1; }
+for m in sch_ingress.ko cls_matchall.ko act_mirred.ko nf_conntrack_netlink.ko; do
+  find "$ROOTFS_LOCAL/lib/modules" -name "$m" -print -quit | grep -q . \
+    || { echo "ERROR: compiled rootfs lacks $m kernel module"; exit 1; }
+done
+for b in usr/libexec/tc-full/tc usr/sbin/nlbwmon usr/sbin/conntrack; do
+  [ -x "$ROOTFS_LOCAL/$b" ] || { echo "ERROR: compiled rootfs lacks $b"; exit 1; }
+done
+[ -f "$ROOTFS_LOCAL/etc/init.d/nlbwmon" ] \
+  || { echo "ERROR: compiled rootfs lacks /etc/init.d/nlbwmon"; exit 1; }
 CACHE_TAG_B=$(cat "$ROOTFS_LOCAL/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r33-(r3g|wtc181mod)$' \
+echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r34-(r3g|wtc181mod)$' \
   || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B')"; exit 1; }
 grep -q "$CACHE_TAG_B" "$ROOTFS_LOCAL/www/luci-static/resources/luci.js" \
   || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B"; exit 1; }

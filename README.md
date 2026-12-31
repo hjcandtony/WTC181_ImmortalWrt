@@ -1,5 +1,11 @@
-# WTC181 定制固件（ImmortalWrt）— fix33
+# WTC181 定制固件（ImmortalWrt）— fix34
 
+> fix34 变更（端口镜像 + 运维统计/排查 + 删除 PassWall）：
+> - **端口镜像**：新增 Web 页面「网络 → 端口镜像」，可勾选启用、源端口（wan / lan1 / lan2 / lan3 可多选）、监控口（lan1~lan3 单选，默认 lan3）、方向（双向 / 仅接收 / 仅发送），点「保存并应用」立即生效，重启自动恢复；默认关闭。基于 MT7530 交换芯片端口镜像：25.12（Linux 6.12）走硬件镜像，24.10（Linux 6.6）无硬件 offload 时自动降级为软件镜像。启用期间监控口会临时移出 br-lan 并保持 up，抓包机接该口即可用 Wireshark 抓全部复制流量；停止后自动恢复回 LAN。新增 `tc-full`、`kmod-sched-core`（含 `sch_ingress` / `cls_matchall` / `act_mirred`）与 `ip-tiny`。
+> - **流量统计与连接排查**：内置 `nlbwmon` + `luci-app-nlbwmon`（Web 页面按内网 IP / 协议 / 端口统计上下行历史，默认数据库在内存盘 `/var/lib/nlbwmon`，重启清零）与 `conntrack` 命令行工具（SSH：`conntrack -L` 看当前连接、`conntrack -E` 看事件流、`conntrack -S` 看统计）；新增开机脚本自动打开 `nf_conntrack_acct` 记账，nlbwmon 才能统计到字节数。
+> - **删除 PassWall**：移除 `luci-app-passwall`、`kmod-nf-socket`、`kmod-nft-socket`、`kmod-nf-tproxy`、`kmod-nft-tproxy`、`ip-full`，`ip` 恢复为轻量 `ip-tiny`；升级时自动清理残留的 `/etc/config/passwall*`；VPN（WireGuard / OpenVPN / IPsec）不受影响。
+> - 缓存标记升为 `wtc181-<构建时间戳>-r34-<r3g|wtc181mod>`，编译前/后增加新功能包、文件、内核模块与 PassWall 已移除的硬校验。
+>
 > fix33 新增（固件文件名与系统版本号区分 Breed 布局）：
 > - 编译产物文件名带布局后缀：小米r3g → `...-breed-r3g.bin` / `...-sysupgrade-r3g.bin`；wtc181魔改 → `...-breed-wtc181mod.bin` / `...-sysupgrade-wtc181mod.bin`。Artifact 名与 Release Tag 同步带后缀。
 > - 系统版本号也带布局名称：Web「系统 → 概览」显示 `WTC181 ImmortalWrt / LuCI <版本>~<编译日期>-小米r3g` 或 `~<编译日期>-wtc181魔改`；`/etc/openwrt_release` 的 `DISTRIB_DESCRIPTION` / `DISTRIB_RELEASE`、登录横幅与 `/etc/wtc181-breed` 同步区分；缓存标记升为 `wtc181-<构建时间戳>-r33-<r3g|wtc181mod>`。
@@ -16,7 +22,7 @@
 > - 移除 `diffconfig.sysupgrade` 中 5 行无效的 `CONFIG_BUSYBOX_CONFIG_*`（未开启 `BUSYBOX_CUSTOM` 时这些符号不会进入 `.config`，会触发 Generate config 阶段误报丢失）；改为校验上游 `Config-defaults.in` 中默认已开启的 `MKSWAP / SWAPON / SWAPOFF / FEATURE_SWAPON_DISCARD / FEATURE_SWAPON_PRI`。zram 功能与默认值不变。
 > - 缓存标记升为 `wtc181-<构建时间戳>-r31`。
 >
-> fix30 新增（zram + PassWall）：
+> fix30 新增（zram + PassWall，其中 PassWall 已在 fix34 移除）：
 > - **zram 压缩内存**：内置 `kmod-zram` + `zram-swap`，开机自动建立 RAM 内的压缩 swap（不写 NAND，不影响闪存寿命），缓解 115MB 内存下的 OOM。出厂默认 32 MiB、`lzo-rle`、优先级 100，`vm.swappiness=30`；均可通过 UCI（`system.@system[0].zram_*`）修改或用 `/etc/init.d/zram disable` 关闭。
 > - **PassWall**：内置 `luci-app-passwall` 及所需内核模块（`kmod-nf-socket` / `kmod-nft-socket` / `kmod-nf-tproxy` / `kmod-nft-tproxy`）与 `ip-full`，默认关闭（与现有 VPN 一致），在 Web「服务 → PassWall」按需启用。因 mipsel 默认拉 Rust 客户端需交叉编译 Rust，已显式关闭该可选组件（其余代理核心仍可在 LuCI 选择）。
 > - 缓存标记升为 `wtc181-<构建时间戳>-r30`，编译前/后强制校验 zram 与 PassWall 相关文件、内核模块及 sysctl 均进入镜像。
@@ -51,7 +57,8 @@
 - **配置快照**（Web「备份与更新」页）：初始化基线 / 创建 / 恢复 / 删除，可设上限与跨升级保留
 - **恢复出厂设置**（Web「系统 → 备份与更新」页）：一键还原固件出厂配置并重启，UBIFS 固件可用
 - **VPN**：WireGuard / OpenVPN / IPsec 已内置，默认关闭，用时在 Web 开启
-- **PassWall**：已内置（含所需 tproxy/socket 内核模块与 `ip-full`），默认关闭；与 HomeProxy 二选一，勿同时开启（115MB 内存 OOM 风险）
+- **端口镜像**（Web「网络 → 端口镜像」）：把源端口全部流量复制到指定监控口，供外接抓包机审计；默认关闭，支持 25.12 硬件镜像 / 24.10 软件镜像回退
+- **流量统计与连接排查**：`nlbwmon` + LuCI 页面按内网 IP / 协议统计上下行历史；`conntrack` 命令（`conntrack -L / -E / -S`）实时查看连接与事件
 - **VLAN / 单臂路由**（802.1Q）、**PPPoE 拨号**
 - **中国本地化**：时区 CST-8、NTP 阿里+腾讯、国家码 CN
 - **双色电源灯**：红灯闪=正在联网，绿灯亮=外网正常，红灯常亮=断网
@@ -76,3 +83,5 @@
 - 想用双频合一：网络 → 无线 → 页面底部「双频合一（优先 5G）」点开启；开启后在同一面板输入统一名称、密码（密码留空表示不改，填写则自动启用 WPA2 并统一两个频段）点保存；不想要再点关闭，即恢复原来的两个独立 WiFi 名称和密码。
 - 想用快照：系统 → 备份与更新 → 先点「初始化基线」，再创建快照。
 - 配置改错想还原：系统 → 备份与更新 → 点「恢复出厂设置 / Perform reset」，确认后自动还原默认配置并重启（回到 `192.168.10.1`）。
+- 想抓包审计：网络 → 端口镜像 → 勾选「启用端口镜像」，源端口勾选 `WAN`（抓外网全部流量）或要监控的 LAN 口，监控口建议 `LAN3`，点「保存并应用」；监控口接抓包电脑用 Wireshark 抓包。不用时点「停止并恢复网络」。改动过网络设置或重启网络服务后，需要回该页重新点一次「保存并应用」。
+- 流量统计与连接排查：Web 里的 nlbwmon 页面按内网 IP / 协议看上下行流量（默认存内存盘，重启清零）；SSH 下可用 `conntrack -L` 看当前连接、`conntrack -E` 看事件流、`conntrack -S` 看统计。

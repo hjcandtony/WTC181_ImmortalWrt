@@ -40,7 +40,7 @@ cd openwrt
 # a fresh tag.
 BUILDTS=$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)
 BUILDDATE=${BUILDTS:0:8}
-CACHE_TAG="wtc181-${BUILDTS}-r29"
+CACHE_TAG="wtc181-${BUILDTS}-r34"
 LUCI_JS=feeds/luci/modules/luci-base/htdocs/luci-static/resources/luci.js
 [ -f "$LUCI_JS" ] || { echo "ERROR: luci.js source not found for cache-bust"; exit 1; }
 sed -i -E "s/setenv[.]resource_version[[:space:]]*=[[:space:]]*m\[2\];/setenv.resource_version = m[2] ? m[2] + '-$CACHE_TAG' : '$CACHE_TAG';/" "$LUCI_JS"
@@ -107,6 +107,11 @@ chmod +x files/usr/bin/wtc181-snapshot 2>/dev/null || true
 chmod +x files/www/cgi-bin/wtc181-smartwifi 2>/dev/null || true
 chmod +x files/usr/bin/wtc181-smartwifi 2>/dev/null || true
 chmod +x files/usr/bin/wtc181-factory-reset 2>/dev/null || true
+# FIX34: port mirror CLI + CGI + init scripts must be executable.
+chmod +x files/usr/bin/wtc181-portmirror 2>/dev/null || true
+chmod +x files/www/cgi-bin/wtc181-portmirror 2>/dev/null || true
+chmod +x files/etc/init.d/wtc181-portmirror 2>/dev/null || true
+chmod +x files/etc/init.d/wtc181-conntrack-acct 2>/dev/null || true
 sed -i "s/__WIFI_MAC_2G__/$MAC2G/" files/etc/config/wireless
 sed -i "s/__WIFI_MAC_5G__/$MAC5G/" files/etc/config/wireless
 # WiFi 6 guard (BUILD-TIME ONLY): refuse to build if defaults are not HE.

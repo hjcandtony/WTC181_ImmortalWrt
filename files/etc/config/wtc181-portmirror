@@ -1,0 +1,5 @@
+config portmirror 'main'
+	option enabled '0'
+	option source 'wan'
+	option target 'lan3'
+	option direction 'both'

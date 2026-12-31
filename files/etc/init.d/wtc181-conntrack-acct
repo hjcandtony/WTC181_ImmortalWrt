@@ -1,0 +1,22 @@
+#!/bin/sh /etc/rc.common
+# FIX34: nlbwmon needs per-connection byte accounting enabled at runtime.
+# The kernel module is part of the firmware; this only flips the sysctl
+# every boot because the sysctl is not persistent across reboots.
+START=59
+USE_PROCD=0
+
+enable_acct() {
+	modprobe nf_conntrack >/dev/null 2>&1
+	if [ -w /proc/sys/net/netfilter/nf_conntrack_acct ]; then
+		echo 1 > /proc/sys/net/netfilter/nf_conntrack_acct 2>/dev/null
+	fi
+	return 0
+}
+
+boot() {
+	enable_acct
+}
+
+start() {
+	enable_acct
+}

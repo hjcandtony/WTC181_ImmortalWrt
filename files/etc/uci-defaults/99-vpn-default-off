@@ -14,10 +14,14 @@
 # luci-app-ipsec-vpnd ships an extra init script "ipsec-vpnd" that starts
 # automatically and logs "ubus call service set {} (Invalid argument)" when
 # no VPN tunnel is configured. Disable it too so a clean boot has no noise.
-for svc in ipsec swanctl ipsec-vpnd passwall; do
+for svc in ipsec swanctl ipsec-vpnd; do
     if [ -x "/etc/init.d/$svc" ]; then
         "/etc/init.d/$svc" disable >/dev/null 2>&1
     fi
 done
+
+# FIX34: PassWall was removed from the firmware. Clean up config files left
+# behind by older images during keep-config upgrades.
+rm -f /etc/config/passwall /etc/config/passwall_server 2>/dev/null || true
 
 exit 0

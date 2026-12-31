@@ -39,6 +39,15 @@ if [ -x /etc/init.d/wtc181-version ]; then
 	/etc/init.d/wtc181-version boot >/dev/null 2>&1 || true
 fi
 
+# FIX34: enable the conntrack accounting sysctl (for nlbwmon) and the boot
+# re-apply service for port mirroring. The mirror service itself stays idle
+# until enabled from the Web page (default config enabled=0).
+for svc in wtc181-conntrack-acct wtc181-portmirror; do
+	if [ -x "/etc/init.d/$svc" ]; then
+		"/etc/init.d/$svc" enable >/dev/null 2>&1 || true
+	fi
+done
+
 for svc in ubihealthd; do
 	if [ -x "/etc/init.d/$svc" ]; then
 		"/etc/init.d/$svc" disable >/dev/null 2>&1

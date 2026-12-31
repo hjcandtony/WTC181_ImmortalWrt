@@ -1,0 +1,11 @@
+{
+	"wtc181-portmirror": {
+		"description": "WTC181 port mirror page",
+		"read": {
+			"uci": [ "wtc181-portmirror" ]
+		},
+		"write": {
+			"uci": [ "wtc181-portmirror" ]
+		}
+	}
+}

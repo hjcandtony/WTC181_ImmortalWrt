@@ -1,0 +1,23 @@
+#!/bin/sh /etc/rc.common
+# FIX34: re-apply WTC181 port mirroring after every boot.
+# Does nothing unless the saved config has enabled=1.
+START=99
+STOP=10
+USE_PROCD=0
+
+start() {
+	[ -x /usr/bin/wtc181-portmirror ] || return 0
+	[ "$(uci -q get wtc181-portmirror.main.enabled 2>/dev/null)" = "1" ] || return 0
+	/usr/bin/wtc181-portmirror apply-current >/dev/null 2>&1
+	return 0
+}
+
+stop() {
+	[ -x /usr/bin/wtc181-portmirror ] && /usr/bin/wtc181-portmirror stop-runtime >/dev/null 2>&1
+	return 0
+}
+
+reload() {
+	stop
+	start
+}
