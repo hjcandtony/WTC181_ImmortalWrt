@@ -105,13 +105,15 @@ for m in sch_ingress.ko cls_matchall.ko act_mirred.ko nf_conntrack_netlink.ko; d
   find "$ROOTFS_LOCAL/lib/modules" -name "$m" -print -quit | grep -q . \
     || { echo "ERROR: compiled rootfs lacks $m kernel module"; exit 1; }
 done
-for b in usr/libexec/tc-full/tc usr/sbin/nlbwmon usr/sbin/conntrack; do
+# FIX35: tc-full installs the binary as /usr/libexec/tc-full (a file), not
+# /usr/libexec/tc-full/tc.
+for b in usr/libexec/tc-full usr/sbin/nlbwmon usr/sbin/conntrack; do
   [ -x "$ROOTFS_LOCAL/$b" ] || { echo "ERROR: compiled rootfs lacks $b"; exit 1; }
 done
 [ -f "$ROOTFS_LOCAL/etc/init.d/nlbwmon" ] \
   || { echo "ERROR: compiled rootfs lacks /etc/init.d/nlbwmon"; exit 1; }
 CACHE_TAG_B=$(cat "$ROOTFS_LOCAL/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r34-(r3g|wtc181mod)$' \
+echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r35-(r3g|wtc181mod)$' \
   || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B')"; exit 1; }
 grep -q "$CACHE_TAG_B" "$ROOTFS_LOCAL/www/luci-static/resources/luci.js" \
   || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B"; exit 1; }

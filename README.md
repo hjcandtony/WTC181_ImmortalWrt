@@ -1,5 +1,10 @@
-# WTC181 定制固件（ImmortalWrt）— fix34
+# WTC181 定制固件（ImmortalWrt）— fix35
 
+> fix35 修正（fix34 编译后校验报错）：
+> - `tc-full` 包实际安装的是单个可执行文件 `/usr/libexec/tc-full`，不是 `/usr/libexec/tc-full/tc`；修正 `scripts/verify.sh` 与 `.github/workflows/build.yml` 中的路径校验，避免 “compiled rootfs lacks usr/libexec/tc-full/tc” 误报。
+> - 端口镜像脚本优先直接调用 `/usr/libexec/tc-full`（其次 `/usr/libexec/tc-tiny`，再退回 `tc` / `/sbin/tc`），不再依赖 `/sbin/tc` 符号链接；开机恢复与 Web 应用更稳。
+> - 缓存标记升为 `wtc181-<构建时间戳>-r35-<r3g|wtc181mod>`。功能与 fix34 一致（端口镜像 + nlbwmon/conntrack，无 PassWall）。
+>
 > fix34 变更（端口镜像 + 运维统计/排查 + 删除 PassWall）：
 > - **端口镜像**：新增 Web 页面「网络 → 端口镜像」，可勾选启用、源端口（wan / lan1 / lan2 / lan3 可多选）、监控口（lan1~lan3 单选，默认 lan3）、方向（双向 / 仅接收 / 仅发送），点「保存并应用」立即生效，重启自动恢复；默认关闭。基于 MT7530 交换芯片端口镜像：25.12（Linux 6.12）走硬件镜像，24.10（Linux 6.6）无硬件 offload 时自动降级为软件镜像。启用期间监控口会临时移出 br-lan 并保持 up，抓包机接该口即可用 Wireshark 抓全部复制流量；停止后自动恢复回 LAN。新增 `tc-full`、`kmod-sched-core`（含 `sch_ingress` / `cls_matchall` / `act_mirred`）与 `ip-tiny`。
 > - **流量统计与连接排查**：内置 `nlbwmon` + `luci-app-nlbwmon`（Web 页面按内网 IP / 协议 / 端口统计上下行历史，默认数据库在内存盘 `/var/lib/nlbwmon`，重启清零）与 `conntrack` 命令行工具（SSH：`conntrack -L` 看当前连接、`conntrack -E` 看事件流、`conntrack -S` 看统计）；新增开机脚本自动打开 `nf_conntrack_acct` 记账，nlbwmon 才能统计到字节数。

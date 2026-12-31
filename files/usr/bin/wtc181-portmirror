@@ -15,7 +15,17 @@ STATE="${WTC_STATE:-/var/run/wtc181-portmirror.state}"
 NETDIR="${WTC_NETDIR:-/sys/class/net}"
 ALL_PORTS="wan lan1 lan2 lan3"
 LAN_PORTS="lan1 lan2 lan3"
-if [ -n "$WTC_TC" ]; then TC="$WTC_TC"; else TC=$(command -v tc 2>/dev/null || echo /sbin/tc); fi
+# FIX35: tc-full installs /usr/libexec/tc-full directly; prefer it so the
+# helper does not depend on the /sbin/tc alternatives symlink.
+if [ -n "$WTC_TC" ]; then
+	TC="$WTC_TC"
+elif [ -x /usr/libexec/tc-full ]; then
+	TC=/usr/libexec/tc-full
+elif [ -x /usr/libexec/tc-tiny ]; then
+	TC=/usr/libexec/tc-tiny
+else
+	TC=$(command -v tc 2>/dev/null || echo /sbin/tc)
+fi
 
 json_escape() {
 	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'
