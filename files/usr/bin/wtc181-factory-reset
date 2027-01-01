@@ -1,14 +1,16 @@
 #!/bin/sh
-# FIX27/FIX36: restore factory defaults on UBIFS single-volume rootfs.
+# FIX27/FIX36/FIX39: restore factory defaults on UBIFS single-volume rootfs.
 # OpenWrt's `firstboot -r` relies on a squashfs /rom plus a jffs2 overlay,
 # which this UBI/UBIFS image does not have. A complete pristine copy of the
-# factory /etc/config is baked into /usr/share/wtc181-factory/etc/config at
-# build time (AFTER package default configs + our files/ overlay + MAC
-# substitution), so restoring it brings back EVERY config (network, wireless,
-# system, luci, firewall, dhcp, dropbear, uhttpd, nlbwmon, ...), not just the
-# handful of files shipped in files/etc/config.
+# factory /etc/config AND /etc/shadow is baked into
+# /usr/share/wtc181-factory/etc at build time (AFTER package default configs
+# + our files/ overlay + MAC substitution), so restoring it brings back EVERY
+# config (network, wireless, system, luci, firewall, dhcp, dropbear, uhttpd,
+# nlbwmon, ddns, ...) AND resets the root login password to the factory empty
+# password (both LuCI Web and SSH use /etc/shadow).
 set -e
-FACTORY=/usr/share/wtc181-factory/etc/config
+FACTORY_ETC=/usr/share/wtc181-factory/etc
+FACTORY=$FACTORY_ETC/config
 [ "${1:-}" = "-y" ] || { echo "usage: $0 -y"; exit 1; }
 [ -d "$FACTORY" ] || { echo "ERROR: factory defaults missing"; exit 1; }
 
@@ -17,6 +19,18 @@ echo "[factory-reset] restoring all configs from $FACTORY"
 mkdir -p /etc/config
 rm -f /etc/config/*
 cp -a "$FACTORY/." /etc/config/
+
+# FIX39: clear the login password so a forgotten root password can be
+# recovered via Web reset or the hardware RESET button. Restore the pristine
+# shadow captured at build time and add `passwd -d root` as a safety net.
+# Also drop any SSH authorized_keys added after purchase.
+echo "[factory-reset] restoring /etc/shadow and clearing root password"
+if [ -f "$FACTORY_ETC/shadow" ]; then
+	cp -a "$FACTORY_ETC/shadow" /etc/shadow
+	chmod 600 /etc/shadow
+fi
+passwd -d root >/dev/null 2>&1 || true
+rm -f /etc/dropbear/authorized_keys /root/.ssh/authorized_keys
 
 # uci-defaults scripts self-delete on first boot, so re-apply the essential
 # runtime invariants they normally set after a factory reset.

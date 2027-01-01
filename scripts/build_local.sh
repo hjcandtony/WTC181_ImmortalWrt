@@ -40,7 +40,7 @@ cd openwrt
 # a fresh tag.
 BUILDTS=$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)
 BUILDDATE=${BUILDTS:0:8}
-CACHE_TAG="wtc181-${BUILDTS}-r38"
+CACHE_TAG="wtc181-${BUILDTS}-r39"
 LUCI_JS=feeds/luci/modules/luci-base/htdocs/luci-static/resources/luci.js
 [ -f "$LUCI_JS" ] || { echo "ERROR: luci.js source not found for cache-bust"; exit 1; }
 sed -i -E "s/setenv[.]resource_version[[:space:]]*=[[:space:]]*m\[2\];/setenv.resource_version = m[2] ? m[2] + '-$CACHE_TAG' : '$CACHE_TAG';/" "$LUCI_JS"
@@ -125,6 +125,8 @@ hook=("\t@if [ -d '$(1)/usr/share/wtc181-factory' ]; then \\\n"
       "\t\trm -rf '$(1)/usr/share/wtc181-factory/etc/config'; \\\n"
       "\t\tmkdir -p '$(1)/usr/share/wtc181-factory/etc/config'; \\\n"
       "\t\tcp -a '$(1)/etc/config/.' '$(1)/usr/share/wtc181-factory/etc/config/'; \\\n"
+      "\t\tcp -a '$(1)/etc/shadow' '$(1)/usr/share/wtc181-factory/etc/shadow'; \\\n"
+      "\t\tchmod 600 '$(1)/usr/share/wtc181-factory/etc/shadow'; \\\n"
       "\t\tls '$(1)/usr/share/wtc181-factory/etc/config' | wc -l; \\\n"
       "\tfi\n")
 assert 'wtc181-factory' not in s
@@ -138,6 +140,7 @@ printf '%s\n' "$CACHE_TAG" > files/etc/wtc181-buildtag
 chmod +x files/etc/hotplug.d/firmware/11-mt76-caldata
 chmod +x files/etc/uci-defaults/99-vpn-default-off 2>/dev/null || true
 chmod +x files/etc/uci-defaults/98-wtc181-defaults 2>/dev/null || true
+chmod +x files/etc/rc.button/reset 2>/dev/null || true
 chmod +x files/etc/init.d/wtc181-netled 2>/dev/null || true
 chmod +x files/etc/init.d/wtc181-version 2>/dev/null || true
 chmod +x files/usr/bin/wtc181-netled 2>/dev/null || true

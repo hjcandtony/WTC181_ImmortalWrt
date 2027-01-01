@@ -1,5 +1,11 @@
-# WTC181 定制固件（ImmortalWrt）— fix38
+# WTC181 定制固件（ImmortalWrt）— fix39
 
+> fix39 变更（恢复出厂清密码 + 开机/长按 RESET 重置 + 动态域名 DDNS）：
+> - **恢复出厂会清掉登录密码**：此前出厂快照只保存 `/etc/config`，恢复后 `root` 密码仍保留，忘记密码就进不去。现在编译期在 `include/rootfs.mk` 的 `prepare_rootfs` 钩子里同时把出厂 `/etc/shadow`（`root::` 空密码）快照到 `/usr/share/wtc181-factory/etc/shadow`（0600）；恢复脚本还原 shadow 并额外执行 `passwd -d root`，同时删除 `/etc/dropbear/authorized_keys` 和 `/root/.ssh/authorized_keys`。Web 登录与 SSH 均回到出厂空密码（SSH 需先设密码才能登录）。
+> - **硬件 RESET 按键恢复出厂（含开机按住）**：上游 `/etc/rc.button/reset` 把长按 5 秒恢复出厂绑定在 `/overlay` 挂载上，而本固件是 UBIFS 单卷、没有 `/overlay`，所以长按 RESET 完全无效，且 `factoryreset -y` / `firstboot -r` 也无法重置 UBIFS。现新增 `files/etc/rc.button/reset` 覆盖脚本（无 overlay 依赖）：短按（<1 秒）重启；按住 ≥5 秒（运行中按住，或开机时一直按住，gpio-keys 探测到后 procd 调度 5 秒 timeout）调用 `/usr/bin/wtc181-factory-reset -y`，还原全部配置与密码后自动重启；用 `/tmp/.wtc181-reset-in-progress` 防止 timeout 与 released 重复触发。
+> - **新增动态域名（DDNS）Web 功能**：编译进 `ddns-scripts`（自动带入 `ddns-scripts-services`，内含 `3322.org`/f3322、oray 花生壳、duckdns、no-ip、dynv6 等近百个服务商）、`luci-app-ddns`（菜单「服务 → 动态 DNS」，可图形化新增/编辑服务商、域名、用户名密码、IP 来源、更新周期并立即更新）、`curl`（HTTPS 更新）及 `ddns-scripts-aliyun`、`ddns-scripts-dnspod-v3`、`ddns-scripts-cloudflare` 三个常用 API 扩展包；默认不启用，配置后才运行。
+> - 缓存标记升为 `wtc181-<构建时间戳>-r39-<r3g|wtc181mod>`；编译校验新增出厂 shadow 快照、RESET 按钮脚本、DDNS 包与菜单等检查。不增加 SNMP。
+>
 > fix38 变更（修浏览器缓存导致新页面/新恢复出厂逻辑不生效 + 页面增强）：
 > - **根因：浏览器还在跑旧版页面 JS**。Argon 主题的 `header.ut` 用 `luci.js?v={{ version.luciversion }}` 加载 `luci.js`，这个版本号只随 LuCI 提交变化，我们多次重编都不变，于是浏览器一直复用旧 `luci.js`（里面带的是旧构建标记），视图模块也继续按旧 `?v=` 取缓存里的旧 `portmirror.js` / `flash.js`：端口镜像仍是旧 `<label>` 排版（复选框被挤到下一行），恢复出厂仍是旧的 `fs.exec('/usr/bin/wtc181-factory-reset')`（被 rpcd 权限拒绝，点了没反应）。现编译时把主题 header 的 `luci.js` / `cbi.js` 脚本地址改写为带本次构建标记（`?v=wtc181-<时间戳>-r38-<布局>`），刷入新固件后浏览器自动请求全新 JS，以后不需要手动清缓存。
 > - **端口镜像「源端口（可多选）」对齐**：改为等分网格布局，每个选项是「复选框 + 端口名」同一行，WAN / LAN1 / LAN2 / LAN3 对齐成一行，窄屏自动换行；仍不使用 `<label>`，不受 Argon 主题 label 样式影响。
@@ -82,6 +88,8 @@
 - **双频合一开关**（Web 无线页一键开/关）：开启后两个频段用同一个 WiFi 名称与密码，支持 5G 的设备会优先连 5G；开启状态下可在同一面板统一修改名称/密码（首次填密码会自动启用 WPA2）；关闭即无损恢复成原来的两个独立 WiFi（名称、加密与密码各自还原）
 - **配置快照**（Web「备份与更新」页）：初始化基线 / 创建 / 恢复 / 删除，可设上限与跨升级保留
 - **恢复出厂设置**（Web「系统 → 备份与更新」页）：一键还原固件出厂配置并重启，UBIFS 固件可用
+- **硬件 RESET 键重置**：按住 RESET ≥5 秒（包括开机时按住）恢复出厂并清空登录密码；短按重启
+- **动态域名 DDNS**（Web「服务 → 动态 DNS」）：内置 3322.org（f3322）、花生壳、阿里云、DNSPod、Cloudflare、DuckDNS 等，Web 配置域名/账号后自动更新公网 IP
 - **VPN**：WireGuard / OpenVPN / IPsec 已内置，默认关闭，用时在 Web 开启
 - **端口镜像**（Web「网络 → 端口镜像」）：把源端口全部流量复制到指定监控口，供外接抓包机审计；默认关闭，支持 25.12 硬件镜像 / 24.10 软件镜像回退
 - **流量统计与连接排查**：`nlbwmon` + LuCI 页面按内网 IP / 协议统计上下行历史；Web「网络 → 连接详情」按设备查看实时连接（目的地址、域名解析、端口、累计上下行、状态，自动刷新、可清除连接）；SSH 下 `conntrack -L / -E / -S` 也可用
@@ -114,3 +122,5 @@
 - 连接详情与域名解析：网络 → 连接详情 → 选择设备，即可看该设备当前每条 TCP/UDP 连接的目的地址、域名、端口、累计上下行和状态，支持自动刷新与清除连接；域名来自 dnsmasq 查询日志的最近解析结果，默认编译后自动开启查询日志，若没显示域名先确认该设备刚做过 DNS 解析（CDN 同一 IP 多个域名只显示最近一个，IPv6/日志滚出缓冲区后显示 `-`）。SSH 下仍可用 `conntrack -L / -E / -S`。
 - 端口镜像：网络 → 端口镜像（fix36 已修正多选框错位）。
 - 恢复出厂：系统 → 备份与更新 → 「恢复出厂设置 / Perform reset」（fix36 已修复无效问题；会还原全部 `etc/config` 并重启回到 `192.168.10.1`）。
+- 忘记登录密码：在系统 → 备份与更新 → 点「恢复出厂设置 / Perform reset」，或**开机时按住设备 RESET 键 5 秒以上（运行中长按同样有效）**；恢复完成后全部配置与登录密码回到出厂状态，管理地址 `192.168.10.1`，Web 空密码登录，SSH 需先设置密码。短按 RESET 只重启。
+- 动态域名：服务 → 动态 DNS → 「Add new services...」→ 服务提供商选 `3322.org`（或 aliyun.com / dnspod.cn-v3 / cloudflare.com-v4 / duckdns.org / oray.com 等）→ 填查询主机名（如 `xxx.f3322.org`）、用户名、密码，IP 地址来源选 WAN 网络/接口，保存并启用即可。

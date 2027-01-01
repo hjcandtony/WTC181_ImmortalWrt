@@ -1,0 +1,56 @@
+#!/bin/sh
+# FIX39: hardware RESET button handling for UBIFS single-volume rootfs.
+#
+# Upstream /etc/rc.button/reset gates the "held >= 5s => factory reset"
+# branch on an /overlay mount:
+#   OVERLAY="$( grep ' /overlay ' /proc/mounts )"
+#   pressed) [ -z "$OVERLAY" ] && return 0 ; return 5 ;;
+#   released) ... elif [ "$SEEN" -ge 5 -a -n "$OVERLAY" ]; then factoryreset -y ...
+# Our UBIFS image mounts rootfs directly with NO /overlay, so upstream
+# disables both the 5s failsafe timeout AND the factory-reset branch; holding
+# RESET did nothing at all. Even if it had fired, `factoryreset -y` /
+# `firstboot -r` are overlay/squashfs-rom based and cannot reset UBIFS.
+#
+# This override has no /overlay dependency and calls our own UBIFS reset
+# helper, which restores the full /etc/config snapshot AND /etc/shadow
+# (clearing the LuCI/SSH root password) before rebooting.
+#
+# Covers both:
+#   - holding RESET >= 5s on a running router;
+#   - holding RESET while powering on (gpio-keys emits "pressed" as soon as
+#     the driver probes, procd then schedules the 5s "timeout" event).
+# A short press (< 1s) still just reboots.
+
+FLAG=/tmp/.wtc181-reset-in-progress
+LOG=/tmp/wtc181-factory-reset.log
+BIN=/usr/bin/wtc181-factory-reset
+
+do_reset() {
+	[ -e "$FLAG" ] && return 0
+	touch "$FLAG"
+	echo "FACTORY RESET: RESET button held $1" > /dev/console
+	logger -t wtc181-reset "factory reset triggered by RESET button (held $1)"
+	# Detach from the hotplug process so stopping the network / rebooting
+	# inside the helper cannot kill it mid-run.
+	( sleep 1; "$BIN" -y >> "$LOG" 2>&1 ) &
+}
+
+case "$ACTION" in
+	pressed)
+		return 5
+		;;
+	timeout)
+		do_reset '>= 5s'
+		;;
+	released)
+		if [ "$SEEN" -lt 1 ]; then
+			echo "REBOOT" > /dev/console
+			sync
+			reboot
+		elif [ "$SEEN" -ge 5 ]; then
+			do_reset "${SEEN}s"
+		fi
+		;;
+esac
+
+return 0

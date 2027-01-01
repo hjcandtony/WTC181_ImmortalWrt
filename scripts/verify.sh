@@ -68,6 +68,15 @@ for f in \
   usr/share/wtc181-factory/etc/config/dhcp \
   usr/share/wtc181-factory/etc/config/firewall \
   usr/share/wtc181-factory/etc/config/dropbear \
+  usr/share/wtc181-factory/etc/shadow \
+  etc/rc.button/reset \
+  etc/init.d/ddns \
+  etc/config/ddns \
+  usr/bin/ddns \
+  usr/share/ddns/default/3322.org.json \
+  usr/share/luci/menu.d/luci-app-ddns.json \
+  www/luci-static/resources/view/ddns/overview.js \
+  usr/bin/curl \
   etc/sysctl.conf \
   etc/init.d/zram; do
   [ -f "$ROOTFS_LOCAL/$f" ] || { echo "ERROR: $f missing from compiled rootfs"; exit 1; }
@@ -107,6 +116,20 @@ grep -q 'logqueries' "$ROOTFS_LOCAL/etc/init.d/wtc181-version" \
   || { echo "ERROR: wtc181-version init does not enable dnsmasq logqueries"; exit 1; }
 grep -q 'wtc181-index' "$ROOTFS_LOCAL/etc/uci-defaults/98-wtc181-defaults" \
   || { echo "ERROR: 98-wtc181-defaults does not configure uhttpd index_page"; exit 1; }
+grep -q 'passwd -d root' "$ROOTFS_LOCAL/usr/bin/wtc181-factory-reset" \
+  || { echo "ERROR: factory reset does not clear root password"; exit 1; }
+grep -q 'etc/shadow' "$ROOTFS_LOCAL/usr/bin/wtc181-factory-reset" \
+  || { echo "ERROR: factory reset does not restore /etc/shadow"; exit 1; }
+grep -q 'wtc181-factory-reset' "$ROOTFS_LOCAL/etc/rc.button/reset" \
+  || { echo "ERROR: RESET button override missing factory reset call"; exit 1; }
+grep -q 'return 5' "$ROOTFS_LOCAL/etc/rc.button/reset" \
+  || { echo "ERROR: RESET button override missing 5s hold timeout"; exit 1; }
+grep -q 'root::' "$ROOTFS_LOCAL/usr/share/wtc181-factory/etc/shadow" \
+  || { echo "ERROR: factory shadow snapshot does not have empty root password"; exit 1; }
+grep -q 'admin/services/ddns' "$ROOTFS_LOCAL/usr/share/luci/menu.d/luci-app-ddns.json" \
+  || { echo "ERROR: DDNS LuCI menu entry missing"; exit 1; }
+grep -q '3322.org' "$ROOTFS_LOCAL/usr/share/ddns/default/3322.org.json" \
+  || { echo "ERROR: DDNS 3322.org provider definition missing"; exit 1; }
 grep -q 'vm.min_free_kbytes=8192' "$ROOTFS_LOCAL/etc/sysctl.conf" \
   || { echo "ERROR: sysctl.conf in compiled rootfs lacks vm.min_free_kbytes=8192"; exit 1; }
 grep -q 'vm.swappiness=30' "$ROOTFS_LOCAL/etc/sysctl.conf" \
@@ -125,7 +148,11 @@ for f in \
   etc/init.d/wtc181-conntrack-acct \
   www/cgi-bin/wtc181-factory-reset \
   www/cgi-bin/wtc181-index \
-  www/cgi-bin/wtc181-conns; do
+  www/cgi-bin/wtc181-conns \
+  etc/rc.button/reset \
+  etc/init.d/ddns \
+  usr/bin/ddns \
+  usr/bin/curl; do
   [ -x "$ROOTFS_LOCAL/$f" ] || { echo "ERROR: compiled rootfs lacks executable $f"; exit 1; }
 done
 grep -q "option enabled '0'" "$ROOTFS_LOCAL/etc/config/wtc181-portmirror" \
@@ -149,7 +176,7 @@ done
 [ -f "$ROOTFS_LOCAL/etc/init.d/nlbwmon" ] \
   || { echo "ERROR: compiled rootfs lacks /etc/init.d/nlbwmon"; exit 1; }
 CACHE_TAG_B=$(cat "$ROOTFS_LOCAL/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r38-(r3g|wtc181mod)$' \
+echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r39-(r3g|wtc181mod)$' \
   || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B')"; exit 1; }
 grep -q "$CACHE_TAG_B" "$ROOTFS_LOCAL/www/luci-static/resources/luci.js" \
   || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B"; exit 1; }
