@@ -230,6 +230,8 @@ jobs:
                 "\t\trm -rf '$(1)/usr/share/wtc181-factory/etc/config'; \\\n"
                 "\t\tmkdir -p '$(1)/usr/share/wtc181-factory/etc/config'; \\\n"
                 "\t\tcp -a '$(1)/etc/config/.' '$(1)/usr/share/wtc181-factory/etc/config/'; \\\n"
+                "\t\tcp -a '$(1)/etc/shadow' '$(1)/usr/share/wtc181-factory/etc/shadow'; \\\n"
+                "\t\tchmod 600 '$(1)/usr/share/wtc181-factory/etc/shadow'; \\\n"
                 "\t\tls '$(1)/usr/share/wtc181-factory/etc/config' | wc -l; \\\n"
                 "\tfi\n")
           assert 'wtc181-factory' not in s
@@ -251,7 +253,7 @@ jobs:
           BUILDDATE=${BUILDTS:0:8}
           # FIX33: cache tag and system version both carry the Breed layout so
           # firmware built for 小米r3g and wtc181魔改 are distinguishable.
-          CACHE_TAG="wtc181-${BUILDTS}-r38-${BREED_SUFFIX}"
+          CACHE_TAG="wtc181-${BUILDTS}-r39-${BREED_SUFFIX}"
           mkdir -p openwrt/files/etc
           printf '%s\n' "$CACHE_TAG" > openwrt/files/etc/wtc181-buildtag
           printf '%s\n' "$BUILDDATE" > openwrt/files/etc/wtc181-builddate
@@ -317,6 +319,7 @@ jobs:
           chmod +x openwrt/files/etc/hotplug.d/firmware/11-mt76-caldata
           chmod +x openwrt/files/etc/uci-defaults/99-vpn-default-off 2>/dev/null || true
           chmod +x openwrt/files/etc/uci-defaults/98-wtc181-defaults 2>/dev/null || true
+          chmod +x openwrt/files/etc/rc.button/reset 2>/dev/null || true
           chmod +x openwrt/files/etc/init.d/wtc181-netled 2>/dev/null || true
           chmod +x openwrt/files/etc/init.d/wtc181-version 2>/dev/null || true
           chmod +x openwrt/files/usr/bin/wtc181-netled 2>/dev/null || true
@@ -357,6 +360,15 @@ jobs:
             files/usr/share/rpcd/acl.d/wtc181-connections.json; do
             [ -f "$f" ] || { echo "ERROR: FIX36 file missing from repo: $f"; exit 1; }
           done
+          for f in \
+            files/etc/rc.button/reset \
+            config/diffconfig.sysupgrade; do
+            [ -f "$f" ] || { echo "ERROR: FIX39 file missing from repo: $f"; exit 1; }
+          done
+          grep -q 'CONFIG_PACKAGE_ddns-scripts=y' config/diffconfig.sysupgrade \
+            || { echo "ERROR: FIX39 DDNS config missing from diffconfig"; exit 1; }
+          grep -q 'CONFIG_PACKAGE_luci-app-ddns=y' config/diffconfig.sysupgrade \
+            || { echo "ERROR: FIX39 DDNS LuCI app missing from diffconfig"; exit 1; }
           for f in files/etc/init.d/wtc181-netled files/usr/bin/wtc181-netled; do
             [ -f "$f" ] || { echo "ERROR: missing $f"; exit 1; }
           done
@@ -616,6 +628,15 @@ jobs:
             usr/share/wtc181-factory/etc/config/dhcp \
             usr/share/wtc181-factory/etc/config/firewall \
             usr/share/wtc181-factory/etc/config/dropbear \
+            usr/share/wtc181-factory/etc/shadow \
+            etc/rc.button/reset \
+            etc/init.d/ddns \
+            etc/config/ddns \
+            usr/bin/ddns \
+            usr/share/ddns/default/3322.org.json \
+            usr/share/luci/menu.d/luci-app-ddns.json \
+            www/luci-static/resources/view/ddns/overview.js \
+            usr/bin/curl \
             etc/wtc181-breed \
             etc/sysctl.conf; do
             [ -f "$ROOTFS/$f" ] || { echo "ERROR: $f MISSING from compiled rootfs - refusing to pack stale image"; exit 1; }
@@ -623,8 +644,8 @@ jobs:
           grep -q 'tplink,wtc181' "$ROOTFS/lib/upgrade/platform.sh" \
             || { echo "ERROR: compiled platform.sh has NO wtc181 upgrade branch - upgrade would be broken"; exit 1; }
           CACHE_TAG_B=$(cat "$ROOTFS/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r38-(r3g|wtc181mod)$' \
-            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r38-<layout>"; exit 1; }
+          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r39-(r3g|wtc181mod)$' \
+            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r39-<layout>"; exit 1; }
           echo "$CACHE_TAG_B" | grep -q -- "-${BREED_SUFFIX}$" \
             || { echo "ERROR: /etc/wtc181-buildtag layout '$CACHE_TAG_B' != selected '$BREED_LAYOUT'"; exit 1; }
           [ "$(cat "$ROOTFS/etc/wtc181-breed" 2>/dev/null | tr -d ' \r\n')" = "$BREED_LAYOUT" ] \
@@ -676,6 +697,22 @@ jobs:
             || { echo "ERROR: wtc181-version init does not enable dnsmasq logqueries"; exit 1; }
           grep -q 'wtc181-index' "$ROOTFS/etc/uci-defaults/98-wtc181-defaults" \
             || { echo "ERROR: 98-wtc181-defaults does not configure uhttpd index_page"; exit 1; }
+          # FIX39: factory reset restores /etc/shadow and clears root password;
+          # the hardware RESET button override calls our UBIFS helper.
+          grep -q 'passwd -d root' "$ROOTFS/usr/bin/wtc181-factory-reset" \
+            || { echo "ERROR: factory reset does not clear root password"; exit 1; }
+          grep -q 'etc/shadow' "$ROOTFS/usr/bin/wtc181-factory-reset" \
+            || { echo "ERROR: factory reset does not restore /etc/shadow"; exit 1; }
+          grep -q 'wtc181-factory-reset' "$ROOTFS/etc/rc.button/reset" \
+            || { echo "ERROR: RESET button override missing factory reset call"; exit 1; }
+          grep -q 'return 5' "$ROOTFS/etc/rc.button/reset" \
+            || { echo "ERROR: RESET button override missing 5s hold timeout"; exit 1; }
+          grep -q 'root::' "$ROOTFS/usr/share/wtc181-factory/etc/shadow" \
+            || { echo "ERROR: factory shadow snapshot does not have empty root password"; exit 1; }
+          grep -q 'admin/services/ddns' "$ROOTFS/usr/share/luci/menu.d/luci-app-ddns.json" \
+            || { echo "ERROR: DDNS LuCI menu entry missing"; exit 1; }
+          grep -q '3322.org' "$ROOTFS/usr/share/ddns/default/3322.org.json" \
+            || { echo "ERROR: DDNS 3322.org provider definition missing"; exit 1; }
           grep -q 'vm.min_free_kbytes=8192' "$ROOTFS/etc/sysctl.conf" \
             || { echo "ERROR: compiled sysctl.conf lacks vm.min_free_kbytes=8192"; exit 1; }
           # FIX34: zram stays; PassWall is gone; port mirror + nlbwmon + conntrack must be real
@@ -697,7 +734,11 @@ jobs:
             etc/init.d/wtc181-conntrack-acct \
             www/cgi-bin/wtc181-factory-reset \
             www/cgi-bin/wtc181-index \
-            www/cgi-bin/wtc181-conns; do
+            www/cgi-bin/wtc181-conns \
+            etc/rc.button/reset \
+            etc/init.d/ddns \
+            usr/bin/ddns \
+            usr/bin/curl; do
             [ -x "$ROOTFS/$f" ] \
               || { echo "ERROR: compiled rootfs lacks executable $f"; exit 1; }
           done
