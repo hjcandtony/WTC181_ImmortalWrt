@@ -65,28 +65,27 @@ return view.extend({
 
 		var curSrc = String(st.source || 'wan').split(/[ ,]+/);
 		var srcInputs = {};
-		// FIX36: do NOT use nested <label> here. The Argon theme styles
-		// labels inside .cbi-value-field as blocks/columns, which pushed the
-		// checkboxes onto a second line and made them overlap the next row.
-		// Use plain spans with explicit inline layout that cannot be
-		// overridden by the theme's label rules.
+		// FIX36/FIX38: never use <label> here (the Argon theme shifts checkbox
+		// inputs inside labels onto a second line). Lay the four options out as
+		// an evenly spaced grid; each cell is [checkbox][port name] on the same
+		// line, left-aligned in its column so the row stays neatly aligned.
 		var srcBox = E('div', {
-			'style': 'display:flex !important;flex-wrap:wrap;gap:8px 22px;align-items:center;float:none;clear:both;width:100%;max-width:100%;'
+			'style': 'display:grid !important;grid-template-columns:repeat(auto-fit,minmax(7.5em,1fr));gap:8px 12px;align-items:center;float:none;clear:both;width:100%;max-width:36em;line-height:1.8;'
 		});
-		PORTS.forEach(function(p, idx) {
+		PORTS.forEach(function(p) {
 			var cb = E('input', {
 				'type': 'checkbox',
 				'id': 'wtc181-pm-src-' + p,
-				'style': 'width:auto !important;height:auto !important;min-width:0 !important;margin:0 !important;padding:0 !important;float:none !important;position:static !important;display:inline-block !important;vertical-align:middle;'
+				'style': 'width:1rem !important;height:1rem !important;min-width:1rem !important;margin:0 !important;padding:0 !important;float:none !important;position:static !important;display:inline-block !important;vertical-align:middle;flex:0 0 auto;box-shadow:none;'
 			});
 			if (curSrc.indexOf(p) >= 0) cb.checked = true;
 			srcInputs[p] = cb;
 			var txt = p === 'wan' ? 'WAN（wan）' : portName(p) + '（' + p + '）';
 			var item = E('span', {
-				'style': 'display:inline-flex !important;align-items:center;gap:6px;margin:0 !important;padding:0 !important;float:none !important;position:static !important;white-space:nowrap;line-height:1.6;font-weight:normal;cursor:pointer;'
+				'style': 'display:flex !important;align-items:center;gap:8px;margin:0 !important;padding:0 !important;float:none !important;position:static !important;white-space:nowrap;font-weight:normal;cursor:pointer;user-select:none;'
 			}, [
 				cb,
-				E('span', { 'style': 'display:inline;margin:0;padding:0;float:none;' }, txt)
+				E('span', { 'style': 'display:inline-block;margin:0;padding:0;float:none;line-height:1.8;' }, txt)
 			]);
 			item.addEventListener('click', function(ev) {
 				if (ev.target !== cb) cb.checked = !cb.checked;

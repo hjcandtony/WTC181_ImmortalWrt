@@ -40,11 +40,35 @@ cd openwrt
 # a fresh tag.
 BUILDTS=$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)
 BUILDDATE=${BUILDTS:0:8}
-CACHE_TAG="wtc181-${BUILDTS}-r37"
+CACHE_TAG="wtc181-${BUILDTS}-r38"
 LUCI_JS=feeds/luci/modules/luci-base/htdocs/luci-static/resources/luci.js
 [ -f "$LUCI_JS" ] || { echo "ERROR: luci.js source not found for cache-bust"; exit 1; }
 sed -i -E "s/setenv[.]resource_version[[:space:]]*=[[:space:]]*m\[2\];/setenv.resource_version = m[2] ? m[2] + '-$CACHE_TAG' : '$CACHE_TAG';/" "$LUCI_JS"
 grep -q "$CACHE_TAG" "$LUCI_JS" || { echo "ERROR: luci.js cache-bust patch failed"; exit 1; }
+# FIX38: put this build tag into the theme header luci.js/cbi.js script URLs so
+# browsers never keep an old cached luci.js (and thus old view JS) after upgrade.
+CACHE_TAG="$CACHE_TAG" python3 - <<'PYEOF'
+import os, glob, re
+tag = os.environ['CACHE_TAG']
+hits = 0
+for p in sorted(glob.glob('feeds/luci/**/header.ut', recursive=True)):
+    s = open(p, encoding='utf-8').read()
+    if 'luci.js?v=' not in s:
+        continue
+    s2 = re.sub(r'luci\.js\?v=\{\{\s*version\.luciversion\s*\}\}', 'luci.js?v=' + tag, s)
+    s2 = re.sub(r'cbi\.js\?v=\{\{\s*version\.luciversion\s*\}\}', 'cbi.js?v=' + tag, s2)
+    if s2 == s:
+        s2 = re.sub(r'luci\.js\?v=[^"\']+', 'luci.js?v=' + tag, s)
+        s2 = re.sub(r'cbi\.js\?v=[^"\']+', 'cbi.js?v=' + tag, s2)
+    if s2 == s:
+        raise SystemExit('ERROR: cannot rewrite luci.js tag in ' + p)
+    open(p, 'w', encoding='utf-8', newline='\n').write(s2)
+    print('Cache-bust header patched:', p)
+    hits += 1
+if not hits:
+    raise SystemExit('ERROR: theme header.ut with luci.js not found in feeds')
+PYEOF
+grep -rq "luci.js?v=${CACHE_TAG}" feeds/luci || { echo "ERROR: theme header cache-bust patch failed"; exit 1; }
 echo "Cache-bust tag: $CACHE_TAG"
 
 # FIX22: inject our firmware version into the LuCI overview page.

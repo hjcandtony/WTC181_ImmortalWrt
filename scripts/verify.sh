@@ -92,6 +92,12 @@ grep -q 'action=list' "$ROOTFS_LOCAL/www/luci-static/resources/view/network/conn
   || { echo "ERROR: connection details LuCI view missing API call"; exit 1; }
 grep -q 'dnsmasq' "$ROOTFS_LOCAL/www/cgi-bin/wtc181-conns" \
   || { echo "ERROR: connection details CGI lacks dnsmasq domain mapping"; exit 1; }
+grep -q 'toggleSort' "$ROOTFS_LOCAL/www/luci-static/resources/view/network/connections.js" \
+  || { echo "ERROR: connection details view lacks FIX38 sorting"; exit 1; }
+grep -q 'applyFilters' "$ROOTFS_LOCAL/www/luci-static/resources/view/network/connections.js" \
+  || { echo "ERROR: connection details view lacks FIX38 filtering"; exit 1; }
+grep -q 'grid-template-columns' "$ROOTFS_LOCAL/www/luci-static/resources/view/network/portmirror.js" \
+  || { echo "ERROR: port mirror view lacks FIX38 aligned checkbox grid"; exit 1; }
 grep -q 'Status: 302 Found' "$ROOTFS_LOCAL/www/cgi-bin/wtc181-index" \
   && grep -q 'Location: /cgi-bin/luci/' "$ROOTFS_LOCAL/www/cgi-bin/wtc181-index" \
   || { echo "ERROR: index CGI wrong content (expected 302 redirect to /cgi-bin/luci/)"; exit 1; }
@@ -143,10 +149,12 @@ done
 [ -f "$ROOTFS_LOCAL/etc/init.d/nlbwmon" ] \
   || { echo "ERROR: compiled rootfs lacks /etc/init.d/nlbwmon"; exit 1; }
 CACHE_TAG_B=$(cat "$ROOTFS_LOCAL/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r37-(r3g|wtc181mod)$' \
+echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r38-(r3g|wtc181mod)$' \
   || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B')"; exit 1; }
 grep -q "$CACHE_TAG_B" "$ROOTFS_LOCAL/www/luci-static/resources/luci.js" \
   || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B"; exit 1; }
+grep -rqa "luci.js?v=${CACHE_TAG_B}" "$ROOTFS_LOCAL/usr/share/ucode" \
+  || { echo "ERROR: compiled theme header does not cache-bust luci.js with build tag $CACHE_TAG_B"; exit 1; }
 grep -q "compat_version='1.1'" "$ROOTFS_LOCAL/etc/uci-defaults/98-wtc181-defaults" \
   || { echo "ERROR: running-system compat_version not 1.1 - upgrade may be blocked"; exit 1; }
 BUILDDATE_B=$(cat "$ROOTFS_LOCAL/etc/wtc181-builddate" 2>/dev/null | tr -d ' \r\n')

@@ -3,9 +3,11 @@
 'require dom';
 'require ui';
 
-// FIX36: 自研「连接详情」页 —— 按设备查看当前实时连接（conntrack）。
+// FIX36/38: 自研「连接详情」页 —— 按设备查看当前实时连接（conntrack）。
 // 显示协议、源地址/端口、目的地址、域名（DNS 查询日志映射）、目的端口、
-// 累计上行/下行、连接状态；支持自动刷新与清除所选设备的连接。
+// 累计上行/下行、连接状态；支持自动刷新、清除所选设备的连接；
+// FIX38: 所有列可点击表头排序（升序/降序切换）+ 关键词/源地址/目的地址/
+// 域名/端口/协议 过滤（纯前端，自动刷新时保留排序与过滤条件）。
 
 var SERVICE_BY_PORT = {
 	'20': 'FTP', '21': 'FTP', '22': 'SSH', '23': 'Telnet', '25': 'SMTP',
@@ -59,6 +61,49 @@ function stateName(s) {
 	return STATE_ZH[s] || s || '-';
 }
 
+function domainOf(it) {
+	return (it.domain && it.domain !== '-' && it.domain !== '') ? String(it.domain) : '';
+}
+
+function ipToInt(ip) {
+	var m = String(ip || '').match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+	if (!m) return null;
+	var n = 0;
+	for (var i = 1; i <= 4; i++) {
+		var o = Number(m[i]);
+		if (o > 255) return null;
+		n = n * 256 + o;
+	}
+	return n;
+}
+
+// 列定义：所有列都可排序
+var COLUMNS = [
+	{ key: 'svc',    label: '服务（按端口）', type: 'str', get: function(it) { return svcName(it); } },
+	{ key: 'proto',  label: '协议',           type: 'str', get: function(it) { return String(it.proto || '').toUpperCase(); } },
+	{ key: 'src',    label: '源地址',         type: 'ip',  get: function(it) { return String(it.src || ''); } },
+	{ key: 'sport',  label: '源端口',         type: 'num', get: function(it) { return Number(it.sport) || 0; } },
+	{ key: 'dst',    label: '目的地址',       type: 'ip',  get: function(it) { return String(it.dst || ''); } },
+	{ key: 'domain', label: '域名解析',       type: 'str', get: function(it) { return domainOf(it); } },
+	{ key: 'dport',  label: '目的端口',       type: 'num', get: function(it) { return Number(it.dport) || 0; } },
+	{ key: 'up',     label: '累计上行',       type: 'num', get: function(it) { return Number(it.up) || 0; } },
+	{ key: 'down',   label: '累计下行',       type: 'num', get: function(it) { return Number(it.down) || 0; } },
+	{ key: 'state',  label: '连接状态',       type: 'str', get: function(it) { return stateName(it.state); } }
+];
+
+var COL_BY_KEY = {};
+COLUMNS.forEach(function(c) { COL_BY_KEY[c.key] = c; });
+
+function compareVals(a, b, type) {
+	if (type === 'num')
+		return (Number(a) || 0) - (Number(b) || 0);
+	if (type === 'ip') {
+		var ia = ipToInt(a), ib = ipToInt(b);
+		if (ia !== null && ib !== null) return ia - ib;
+	}
+	return String(a).localeCompare(String(b), 'zh-CN');
+}
+
 function notify(msg, isErr) {
 	ui.addNotification(null, E('p', { 'class': isErr ? 'alert-message error' : 'alert-message' }, msg));
 }
@@ -72,10 +117,15 @@ return view.extend({
 	},
 
 	render: function(data) {
-		var self = this;
 		var devData = data[0] || {};
 		var statusData = data[1] || {};
 		var devices = (devData.items || []).slice();
+
+		// ---- 排序 / 过滤状态（自动刷新不重置）----
+		var rawItems = [];
+		var sortKey = 'up';
+		var sortDir = -1;			// -1 = 从大到小 / Z→A，1 = 从小到大 / A→Z
+		var filters = { q: '', src: '', dst: '', domain: '', port: '', proto: '' };
 
 		var selDev = E('select', { 'class': 'cbi-input-select', 'style': 'min-width:22em;' });
 		function fillDevices(list, keep) {
@@ -94,21 +144,47 @@ return view.extend({
 		var statusBox = E('p', { 'class': 'alert-message' }, '');
 		var warnBox = E('p', { 'class': 'alert-message warning', 'style': 'display:none;' }, '');
 		var infoLine = E('span', { 'style': 'margin-left:12px;' }, '');
+		var countLine = E('span', { 'style': 'margin-left:8px;opacity:0.85;' }, '');
 
 		var tbody = E('tbody');
+		var arrowEls = {};
+
+		function updateHeaderArrows() {
+			COLUMNS.forEach(function(c) {
+				var el = arrowEls[c.key];
+				if (!el) return;
+				if (c.key === sortKey)
+					el.textContent = (sortDir > 0 ? ' ▲' : ' ▼');
+				else
+					el.textContent = ' ↕';
+				el.style.opacity = (c.key === sortKey) ? '1' : '0.4';
+			});
+		}
+
+		function toggleSort(key) {
+			if (sortKey === key) {
+				sortDir = -sortDir;
+			} else {
+				sortKey = key;
+				// 数值列默认从大到小，文本/地址列默认升序
+				sortDir = (COL_BY_KEY[key] && COL_BY_KEY[key].type === 'num') ? -1 : 1;
+			}
+			renderView();
+		}
+
+		var headerRow = E('tr', {}, COLUMNS.map(function(c) {
+			var arrow = E('span', { 'style': 'margin-left:2px;font-size:0.85em;' }, '');
+			arrowEls[c.key] = arrow;
+			var th = E('th', {
+				'style': 'cursor:pointer;user-select:none;white-space:nowrap;',
+				'title': '点击按此列排序（再点一次切换升序/降序）'
+			}, [ c.label, arrow ]);
+			th.addEventListener('click', function() { toggleSort(c.key); });
+			return th;
+		}));
+
 		var table = E('table', { 'class': 'table cbi-section-table', 'style': 'width:100%;' }, [
-			E('thead', {}, E('tr', {}, [
-				E('th', {}, '服务（按端口）'),
-				E('th', {}, '协议'),
-				E('th', {}, '源地址'),
-				E('th', {}, '源端口'),
-				E('th', {}, '目的地址'),
-				E('th', {}, '域名解析'),
-				E('th', {}, '目的端口'),
-				E('th', {}, '累计上行'),
-				E('th', {}, '累计下行'),
-				E('th', {}, '连接状态')
-			])),
+			E('thead', {}, headerRow),
 			tbody
 		]);
 
@@ -122,6 +198,100 @@ return view.extend({
 		var busy = false;
 		var timer = null;
 		var root;
+
+		// ---- 过滤控件 ----
+		function mkInput(ph, key, widthEm) {
+			var inp = E('input', {
+				'type': 'text',
+				'class': 'cbi-input-text',
+				'placeholder': ph,
+				'title': ph,
+				'autocomplete': 'off',
+				'spellcheck': 'false',
+				'style': 'width:' + widthEm + 'em !important;min-width:0 !important;height:2.1em !important;line-height:2.1em;padding:0 .5em !important;margin:0 !important;'
+			});
+			inp.addEventListener('input', function() {
+				filters[key] = inp.value.trim().toLowerCase();
+				renderView();
+			});
+			return inp;
+		}
+
+		var inpQ = mkInput('关键词（域名/服务/端口）', 'q', 17);
+		var inpSrc = mkInput('源地址', 'src', 10);
+		var inpDst = mkInput('目的地址', 'dst', 10);
+		var inpDomain = mkInput('域名', 'domain', 10);
+		var inpPort = mkInput('端口', 'port', 6);
+		var selProto = E('select', { 'class': 'cbi-input-select', 'style': 'width:7.5em !important;min-width:0 !important;height:2.1em !important;padding:0 .3em !important;margin:0 !important;' });
+		[['', '全部协议'], ['TCP', 'TCP'], ['UDP', 'UDP']].forEach(function(o) {
+			selProto.appendChild(E('option', { 'value': o[0] }, o[1]));
+		});
+		selProto.addEventListener('change', function() {
+			filters.proto = selProto.value;
+			renderView();
+		});
+		var btnResetFilter = E('button', { 'class': 'cbi-button cbi-button-neutral', 'type': 'button', 'style': 'margin:0;' }, '重置过滤');
+		btnResetFilter.addEventListener('click', function() {
+			inpQ.value = ''; inpSrc.value = ''; inpDst.value = ''; inpDomain.value = ''; inpPort.value = '';
+			selProto.value = '';
+			filters = { q: '', src: '', dst: '', domain: '', port: '', proto: '' };
+			renderView();
+		});
+
+		var filterBar = E('div', {
+			'style': 'display:flex !important;flex-wrap:wrap;gap:8px 10px;align-items:center;float:none;clear:both;width:100%;max-width:100%;margin:0 0 10px 0;'
+		}, [
+			inpQ, inpSrc, inpDst, inpDomain, inpPort, selProto, btnResetFilter, countLine
+		]);
+
+		// ---- 过滤 + 排序 ----
+		function applyFilters(list) {
+			var f = filters;
+			return list.filter(function(it) {
+				var svc = svcName(it);
+				var proto = String(it.proto || '').toUpperCase();
+				var src = String(it.src || '');
+				var dst = String(it.dst || '');
+				var dom = domainOf(it);
+				var sp = String(it.sport || '');
+				var dp = String(it.dport || '');
+				var st = stateName(it.state);
+				if (f.proto && proto !== f.proto) return false;
+				if (f.src && src.toLowerCase().indexOf(f.src) < 0) return false;
+				if (f.dst && dst.toLowerCase().indexOf(f.dst) < 0) return false;
+				if (f.domain && dom.toLowerCase().indexOf(f.domain) < 0) return false;
+				if (f.port && sp !== f.port && dp !== f.port) return false;
+				if (f.q) {
+					var hay = (svc + ' ' + proto + ' ' + src + ' ' + sp + ' ' + dst + ' ' + dom + ' ' + dp + ' ' + st).toLowerCase();
+					if (hay.indexOf(f.q) < 0) return false;
+				}
+				return true;
+			});
+		}
+
+		function sortList(list) {
+			var col = COL_BY_KEY[sortKey];
+			if (!col) return list;
+			return list.slice().sort(function(a, b) {
+				var r = compareVals(col.get(a), col.get(b), col.type);
+				if (r === 0) {
+					// 同值时用累计上行兜底，保证顺序稳定
+					r = (Number(b.up) || 0) - (Number(a.up) || 0);
+				}
+				return sortDir > 0 ? r : -r;
+			});
+		}
+
+		function renderView() {
+			var list = applyFilters(rawItems);
+			list = sortList(list);
+			renderRows(list);
+			updateHeaderArrows();
+			if (!rawItems.length)
+				dom.content(countLine, '');
+			else
+				dom.content(countLine, '显示 ' + list.length + ' / 共 ' + rawItems.length + ' 条');
+		}
 
 		function setStatus(extra) {
 			var dev = selDev.value || '-';
@@ -145,8 +315,12 @@ return view.extend({
 
 		function renderRows(items) {
 			dom.content(tbody, []);
+			if (!rawItems.length) {
+				tbody.appendChild(E('tr', {}, E('td', { 'colspan': COLUMNS.length }, '当前没有连接（该设备可能空闲，或连接已结束）。')));
+				return;
+			}
 			if (!items.length) {
-				tbody.appendChild(E('tr', {}, E('td', { 'colspan': 10 }, '当前没有连接（该设备可能空闲，或连接已结束）。')));
+				tbody.appendChild(E('tr', {}, E('td', { 'colspan': COLUMNS.length }, '没有符合过滤条件的连接，请调整条件或点「重置过滤」。')));
 				return;
 			}
 			items.forEach(function(it) {
@@ -156,7 +330,7 @@ return view.extend({
 					E('td', {}, String(it.src || '')),
 					E('td', {}, String(it.sport || '')),
 					E('td', {}, String(it.dst || '')),
-					E('td', {}, it.domain && it.domain !== '-' ? String(it.domain) : '-'),
+					E('td', {}, domainOf(it) || '-'),
 					E('td', {}, String(it.dport || '')),
 					E('td', {}, fmtBytes(it.up)),
 					E('td', {}, fmtBytes(it.down)),
@@ -172,11 +346,13 @@ return view.extend({
 			return callConns('action=list&ip=' + encodeURIComponent(ip)).then(function(r) {
 				if (!r || !r.ok) {
 					if (!silent) notify('读取连接失败：' + ((r && r.msg) || 'unknown'), true);
-					renderRows([]);
+					rawItems = [];
+					renderView();
 					setStatus(0);
 					return;
 				}
-				renderRows(r.items || []);
+				rawItems = r.items || [];
+				renderView();
 				setStatus(r.total || 0);
 				lastRefresh.textContent = '最后刷新：' + new Date().toLocaleTimeString();
 			}).catch(function(err) {
@@ -204,6 +380,8 @@ return view.extend({
 		}
 
 		selDev.addEventListener('change', function() {
+			rawItems = [];
+			renderView();
 			loadConns(false);
 		});
 
@@ -261,11 +439,14 @@ return view.extend({
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, '当前连接'),
+				filterBar,
 				E('div', { 'style': 'overflow-x:auto;' }, [table])
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, '说明'),
 				E('ul', {}, [
+					E('li', {}, '点击任意表头即可按该列排序：再点一次在「从小到大 / 从大到小」（文字与地址为 A→Z / Z→A）之间切换，表头右侧 ▲ 表示升序、▼ 表示降序、↕ 表示未排序。'),
+					E('li', {}, '表格上方可按关键词（域名 / 服务 / 地址 / 端口 / 状态）、源地址、目的地址、域名、端口（匹配源端口或目的端口）和协议过滤；条件可叠加使用，过滤只影响当前页显示，不会改动路由器配置；自动刷新时会保留排序与过滤条件。'),
 					E('li', {}, '只显示所选设备主动发起的 TCP / UDP 连接（出站连接）；外部主动连入的连接（如端口转发）不在列表内。'),
 					E('li', {}, '「累计上行 / 下行」是该连接从建立到现在的字节数，连接断开后清零；不代表长期累计用量。'),
 					E('li', {}, '「服务（按端口）」只是按常用端口号做的静态标注（443=HTTPS、14000=QQ 等），不是深度包识别（DPI），不能保证与实际应用一致。'),
@@ -277,6 +458,7 @@ return view.extend({
 
 		// initial load (async after DOM ready)
 		setTimeout(function() {
+			updateHeaderArrows();
 			if (selDev.value) loadConns(false);
 			else setStatus(0);
 			timer = setInterval(tick, 1000);

@@ -1,5 +1,11 @@
-# WTC181 定制固件（ImmortalWrt）— fix37
+# WTC181 定制固件（ImmortalWrt）— fix38
 
+> fix38 变更（修浏览器缓存导致新页面/新恢复出厂逻辑不生效 + 页面增强）：
+> - **根因：浏览器还在跑旧版页面 JS**。Argon 主题的 `header.ut` 用 `luci.js?v={{ version.luciversion }}` 加载 `luci.js`，这个版本号只随 LuCI 提交变化，我们多次重编都不变，于是浏览器一直复用旧 `luci.js`（里面带的是旧构建标记），视图模块也继续按旧 `?v=` 取缓存里的旧 `portmirror.js` / `flash.js`：端口镜像仍是旧 `<label>` 排版（复选框被挤到下一行），恢复出厂仍是旧的 `fs.exec('/usr/bin/wtc181-factory-reset')`（被 rpcd 权限拒绝，点了没反应）。现编译时把主题 header 的 `luci.js` / `cbi.js` 脚本地址改写为带本次构建标记（`?v=wtc181-<时间戳>-r38-<布局>`），刷入新固件后浏览器自动请求全新 JS，以后不需要手动清缓存。
+> - **端口镜像「源端口（可多选）」对齐**：改为等分网格布局，每个选项是「复选框 + 端口名」同一行，WAN / LAN1 / LAN2 / LAN3 对齐成一行，窄屏自动换行；仍不使用 `<label>`，不受 Argon 主题 label 样式影响。
+> - **连接详情页增强**：① 所有表头可点击排序——点一次按该列排序，再点切换升序/降序；数值列（端口、累计上行/下行）按数值大小，IP 地址按网段数值，文字按字母/拼音；表头右侧 ▲ 升序、▼ 降序、↕ 未排序。② 新增过滤栏：关键词（域名/服务/地址/端口/状态）、源地址、目的地址、域名、端口（匹配源端口或目的端口）、协议（全部/TCP/UDP）、重置过滤，并显示「显示 X / 共 Y 条」；条件可叠加，自动刷新时保留排序与过滤条件。
+> - 缓存标记升为 `wtc181-<构建时间戳>-r38-<r3g|wtc181mod>`；编译校验新增「rootfs 内主题 header 必须带本次构建标记」。
+>
 > fix37 修正（fix36 编译成功但 Verify artifacts 误报）：
 > - fix36 的 `Verify artifacts` 用 `grep 'wtc181-index'` 去匹配 `/www/cgi-bin/wtc181-index` 的文件内容，但该 CGI 内容只有 302 跳转头和 `/cgi-bin/luci/`，并不含 `wtc181-index` 字样，于是误报 `ERROR: index CGI wrong content`（固件本身已编译完成）。现改为校验 `Status: 302 Found` 与 `Location: /cgi-bin/luci/` 两行真实内容；`scripts/verify.sh` 同步加入同一校验。
 > - 缓存标记升为 `wtc181-<构建时间戳>-r37-<r3g|wtc181mod>`；功能与 fix36 完全一致（端口镜像错位修复、恢复出厂修复、根路径 no-store 跳转、连接详情 + 域名解析）。
