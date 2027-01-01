@@ -251,7 +251,7 @@ jobs:
           BUILDDATE=${BUILDTS:0:8}
           # FIX33: cache tag and system version both carry the Breed layout so
           # firmware built for 小米r3g and wtc181魔改 are distinguishable.
-          CACHE_TAG="wtc181-${BUILDTS}-r37-${BREED_SUFFIX}"
+          CACHE_TAG="wtc181-${BUILDTS}-r38-${BREED_SUFFIX}"
           mkdir -p openwrt/files/etc
           printf '%s\n' "$CACHE_TAG" > openwrt/files/etc/wtc181-buildtag
           printf '%s\n' "$BUILDDATE" > openwrt/files/etc/wtc181-builddate
@@ -261,6 +261,37 @@ jobs:
           sed -i -E "s/setenv[.]resource_version[[:space:]]*=[[:space:]]*m\[2\];/setenv.resource_version = m[2] ? m[2] + '-$CACHE_TAG' : '$CACHE_TAG';/" "$LUCI_JS"
           grep -q "$CACHE_TAG" "$LUCI_JS" || { echo "ERROR: luci.js cache-bust patch failed"; exit 1; }
           echo "Cache-bust tag: $CACHE_TAG"
+          # FIX38: luci.js was loaded at ?v={{ version.luciversion }}, which is
+          # identical across our rebuilds (luci feed commit unchanged), so the
+          # browser kept the OLD cached luci.js whose patched resource_version
+          # carried the OLD build tag -> old cached view JS stayed active
+          # (port mirror layout + factory-reset flash.js never updated) until
+          # the user cleared browser cache. Append this build's cache tag to the
+          # luci.js/cbi.js script URLs in the theme header so every firmware
+          # update automatically fetches fresh JS.
+          CACHE_TAG="$CACHE_TAG" python3 - <<'PYEOF'
+          import os, glob, re
+          tag = os.environ['CACHE_TAG']
+          hits = 0
+          for p in sorted(glob.glob('openwrt/feeds/luci/**/header.ut', recursive=True)):
+              s = open(p, encoding='utf-8').read()
+              if 'luci.js?v=' not in s:
+                  continue
+              s2 = re.sub(r'luci\.js\?v=\{\{\s*version\.luciversion\s*\}\}', 'luci.js?v=' + tag, s)
+              s2 = re.sub(r'cbi\.js\?v=\{\{\s*version\.luciversion\s*\}\}', 'cbi.js?v=' + tag, s2)
+              if s2 == s:
+                  s2 = re.sub(r'luci\.js\?v=[^"\']+', 'luci.js?v=' + tag, s)
+                  s2 = re.sub(r'cbi\.js\?v=[^"\']+', 'cbi.js?v=' + tag, s2)
+              if s2 == s:
+                  raise SystemExit('ERROR: cannot rewrite luci.js tag in ' + p)
+              open(p, 'w', encoding='utf-8', newline='\n').write(s2)
+              print('Cache-bust header patched:', p)
+              hits += 1
+          if not hits:
+              raise SystemExit('ERROR: theme header.ut with luci.js not found in feeds')
+          PYEOF
+          grep -rq "luci.js?v=${CACHE_TAG}" openwrt/feeds/luci \
+            || { echo "ERROR: theme header cache-bust patch failed"; exit 1; }
           # FIX25: concise "Firmware Version" on the LuCI overview page:
           #   WTC181 vX.Y ImmortalWrt / LuCI Master <ver>~<build date>
           # FIX26: remove the vX.Y prefix -> WTC181 ImmortalWrt / LuCI Master
@@ -592,8 +623,8 @@ jobs:
           grep -q 'tplink,wtc181' "$ROOTFS/lib/upgrade/platform.sh" \
             || { echo "ERROR: compiled platform.sh has NO wtc181 upgrade branch - upgrade would be broken"; exit 1; }
           CACHE_TAG_B=$(cat "$ROOTFS/etc/wtc181-buildtag" 2>/dev/null | tr -d ' \r\n')
-          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r37-(r3g|wtc181mod)$' \
-            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r37-<layout>"; exit 1; }
+          echo "$CACHE_TAG_B" | grep -qE '^wtc181-[0-9]{14}-r38-(r3g|wtc181mod)$' \
+            || { echo "ERROR: /etc/wtc181-buildtag invalid (got '$CACHE_TAG_B'), expected wtc181-YYYYMMDDhhmmss-r38-<layout>"; exit 1; }
           echo "$CACHE_TAG_B" | grep -q -- "-${BREED_SUFFIX}$" \
             || { echo "ERROR: /etc/wtc181-buildtag layout '$CACHE_TAG_B' != selected '$BREED_LAYOUT'"; exit 1; }
           [ "$(cat "$ROOTFS/etc/wtc181-breed" 2>/dev/null | tr -d ' \r\n')" = "$BREED_LAYOUT" ] \
@@ -608,6 +639,8 @@ jobs:
             || { echo "ERROR: compiled DTS ubi offset does not match Breed layout '$BREED_LAYOUT'"; exit 1; }
           grep -q "$CACHE_TAG_B" "$ROOTFS/www/luci-static/resources/luci.js" \
             || { echo "ERROR: compiled luci.js cache tag does not match build tag $CACHE_TAG_B - buttons/version may be cached away"; exit 1; }
+          grep -rqa "luci.js?v=${CACHE_TAG_B}" "$ROOTFS/usr/share/ucode" \
+            || { echo "ERROR: compiled theme header does not cache-bust luci.js with build tag $CACHE_TAG_B"; exit 1; }
           grep -q '__wtcSmartRender' "$ROOTFS/www/luci-static/resources/view/network/wireless.js" \
             || { echo "ERROR: compiled wireless.js has no smartwifi button injection"; exit 1; }
           grep -q 'action=setuni' "$ROOTFS/www/luci-static/resources/view/network/wireless.js" \
@@ -628,6 +661,12 @@ jobs:
             || { echo "ERROR: connection details LuCI view missing API call"; exit 1; }
           grep -q 'dnsmasq' "$ROOTFS/www/cgi-bin/wtc181-conns" \
             || { echo "ERROR: connection details CGI lacks dnsmasq domain mapping"; exit 1; }
+          grep -q 'toggleSort' "$ROOTFS/www/luci-static/resources/view/network/connections.js" \
+            || { echo "ERROR: connection details view lacks FIX38 sorting"; exit 1; }
+          grep -q 'applyFilters' "$ROOTFS/www/luci-static/resources/view/network/connections.js" \
+            || { echo "ERROR: connection details view lacks FIX38 filtering"; exit 1; }
+          grep -q 'grid-template-columns' "$ROOTFS/www/luci-static/resources/view/network/portmirror.js" \
+            || { echo "ERROR: port mirror view lacks FIX38 aligned checkbox grid"; exit 1; }
           grep -q 'Status: 302 Found' "$ROOTFS/www/cgi-bin/wtc181-index" \
             && grep -q 'Location: /cgi-bin/luci/' "$ROOTFS/www/cgi-bin/wtc181-index" \
             || { echo "ERROR: index CGI wrong content (expected 302 redirect to /cgi-bin/luci/)"; exit 1; }
